@@ -145,15 +145,15 @@ fn menu_taps_stay_in_menu() {
     pump(&mut b, 2);
     assert_eq!(state(&mut b), (0, false, true), "menu opened");
 
-    tap(&mut b, 432.0, 1106.0); // Fit width
+    tap(&mut b, 410.0, 1154.0); // Fit width
     pump(&mut b, 2);
     assert_eq!(state(&mut b), (0, true, true), "fit changed, page kept");
 
-    tap(&mut b, 120.0, 1106.0); // the page count, not a button
+    tap(&mut b, 95.0, 1154.0); // the page count, not a button
     pump(&mut b, 2);
     assert_eq!(state(&mut b), (0, true, true), "background tap ignored");
 
-    tap(&mut b, 322.0, 1106.0); // Next
+    tap(&mut b, 300.0, 1154.0); // Next
     pump(&mut b, 2);
     assert_eq!(state(&mut b), (1, true, true), "next turns one page");
 

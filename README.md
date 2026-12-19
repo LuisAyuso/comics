@@ -51,7 +51,7 @@ In a book:
 | Escape | Back to the library |
 
 The toolbar stays open until you tap its **×**. It has Prev and Next, fit
-width or height, Library and Close app. In landscape it adds one or two
+width or height, Crop and Library. In landscape it adds one or two
 pages, and in two-page mode a switch for which pages pair up (the cover
 alone, or paired with the next page). Entries that can't be used in the
 current orientation are hidden.

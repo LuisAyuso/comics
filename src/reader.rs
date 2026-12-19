@@ -343,7 +343,6 @@ fn menu(c: &Ctx) -> Element {
             lib.set(|u| u.menu = false);
             (lib.back)(cx)
         }),
-        item(&ic.power, "Close app", |_| dfui::quit()),
         icon_button(&ic.close)
             .color(Role::Ink)
             .on_click(move |_| {
