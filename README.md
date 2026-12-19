@@ -12,7 +12,8 @@ it to landscape for two pages side by side.
 
 ## Features
 
-- Reads **PDF, EPUB, CBZ and CBR** from a folder and its subfolders.
+- Reads **PDF, EPUB, CBZ and CBR** from any number of folders and their
+  subfolders, chosen in Settings.
 - A cover grid that fits its column count to the window.
 - **Portrait and landscape.** When the desktop rotates the screen, the
   window just gets a new size. Landscape shows two pages side by side
@@ -44,8 +45,10 @@ pages, and in two-page mode a switch for which pages pair up (the cover
 alone, or paired with the next page). Entries that can't be used in the
 current orientation are hidden.
 
-In the library, tap a cover to open it. The power button at the top right,
-or Escape, quits.
+In the library, tap a cover to open it. The gear button opens **Settings**,
+where you add folders (type a path such as `~/Comics` and press Enter or
+**Add**) or remove them with the bin icon. The library rescans at once. The
+power button, or Escape, quits.
 
 ## Build and run
 
@@ -55,13 +58,14 @@ MuPDF from source, so the first build takes a few minutes.
 ```sh
 # Arch Linux
 sudo pacman -S clang libarchive   # libarchive provides bsdtar, for CBR files
-cargo run --release               # opens ~/Dokumente/comics
-cargo run --release -- ~/Comics   # or any folder
+cargo run --release                     # the folders chosen in Settings
+cargo run --release -- ~/Comics ~/Manga  # these folders, for this run only
 ```
 
 | | |
 |---|---|
 | `COMICS_SCALE` | Physical pixels per logical pixel, for sharp pages (default `2`). |
+| `~/.config/comics/folders.txt` | The folders from Settings, one per line. Before it exists, `~/Dokumente/comics`. |
 | `~/.config/comics/progress.txt` | The last page read in each book. |
 | `~/.cache/comics/` | Cover thumbnails, and CBR files unpacked with `bsdtar` (MuPDF reads no RAR). |
 
@@ -75,7 +79,8 @@ COMICS_SHOTS_ROOT=~/Comics COMICS_SHOTS_TILE=600,530 cargo test --release -- --i
 
 The ignored tests drive the real app without a window through dfui's
 `Bench`. They tap through the library and the reader in portrait and
-landscape, and check that taps on the toolbar never reach the page.
+landscape, check that taps on the toolbar never reach the page, and add a
+folder through Settings.
 
 ## Layout
 
@@ -83,6 +88,8 @@ landscape, and check that taps on the toolbar never reach the page.
 |---|---|
 | `src/render.rs` | The MuPDF worker thread: page counts, pages and covers, an LRU cache. |
 | `src/library.rs` | Folder scan, natural sort, the cover grid. |
+| `src/shelf.rs` | The chosen folders, saved to disk, and the books found in them. |
+| `src/settings.rs` | The settings screen. |
 | `src/reader.rs` | The page view (drag, tap, long press) and the toolbar. |
 | `src/progress.rs` | Last page per book. |
 | `src/icons.rs` | [Lucide](https://lucide.dev) icons, converted with dfui's `svg2path`. |

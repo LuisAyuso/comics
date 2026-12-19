@@ -59,7 +59,10 @@ fn shots() {
         ("portrait", (800.0, 1200.0)),
         ("landscape", (1200.0, 800.0)),
     ] {
-        let mut b = Bench::new(comics::Comics::new(&root), size);
+        let mut b = Bench::new(
+            comics::Comics::new(comics::shelf::Shelf::temporary(vec![root.clone()])),
+            size,
+        );
         pump(&mut b, 20);
         save(&b.shot(1.0), &format!("library_{name}.png"));
 
@@ -110,7 +113,10 @@ fn menu_taps_stay_in_menu() {
     // SAFETY: set before any other thread starts.
     unsafe { std::env::set_var("XDG_CONFIG_HOME", &config) };
     let root = comics::library::default_root();
-    let mut b = Bench::new(comics::Comics::new(&root), (800.0, 1200.0));
+    let mut b = Bench::new(
+        comics::Comics::new(comics::shelf::Shelf::temporary(vec![root.clone()])),
+        (800.0, 1200.0),
+    );
     pump(&mut b, 10);
     tap(&mut b, 180.0, 200.0);
     pump(&mut b, 10);
@@ -148,4 +154,39 @@ fn menu_taps_stay_in_menu() {
     assert_eq!(state(&mut b), (2, true, true), "page tap still turns");
 
     let _ = std::fs::remove_dir_all(config);
+}
+
+/// Settings opens from the library and adds a typed folder.
+#[test]
+#[ignore]
+fn settings_adds_folder() {
+    let tmp = std::env::temp_dir().join(format!("comics-settings-{}", std::process::id()));
+    let (one, two) = (tmp.join("one"), tmp.join("two"));
+    std::fs::create_dir_all(&one).unwrap();
+    std::fs::create_dir_all(&two).unwrap();
+    std::fs::write(two.join("x.pdf"), b"").unwrap();
+    let shelf = comics::shelf::Shelf::temporary(vec![one.clone()]);
+    let mut b = Bench::new(comics::Comics::new(shelf), (800.0, 1200.0));
+    pump(&mut b, 2);
+    save(&b.shot(1.0), "library_empty.png");
+
+    tap(&mut b, 718.0, 30.0); // the settings button
+    pump(&mut b, 2);
+    save(&b.shot(1.0), "settings.png");
+
+    let pos: Vec<f32> = std::env::var("COMICS_SHOTS_FIELD")
+        .unwrap_or("300,222".into())
+        .split(',')
+        .map(|v| v.parse().unwrap())
+        .collect();
+    tap(&mut b, pos[0], pos[1]);
+    b.event(Event::Text(two.to_string_lossy().into()));
+    b.event(Event::Key(Key::Enter));
+    pump(&mut b, 2);
+    save(&b.shot(1.0), "settings_added.png");
+
+    let mut folders = 0;
+    b.update(|a| folders = a.shelf().folders().len());
+    assert_eq!(folders, 2, "folder added");
+    let _ = std::fs::remove_dir_all(tmp);
 }

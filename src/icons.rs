@@ -26,6 +26,9 @@ pub struct Icons {
     pub two_pages: Shape,
     pub one_page: Shape,
     pub shift: Shape,
+    pub settings: Shape,
+    pub remove: Shape,
+    pub add_folder: Shape,
 }
 
 impl Icons {
@@ -41,6 +44,9 @@ impl Icons {
             two_pages: load!("book-open"),
             one_page: load!("file"),
             shift: load!("arrow-right-left"),
+            settings: load!("settings"),
+            remove: load!("trash-2"),
+            add_folder: load!("folder-plus"),
         }
     }
 }

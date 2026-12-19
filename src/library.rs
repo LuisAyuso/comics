@@ -12,6 +12,7 @@ use dfui::{Color, Element, EventCx, Role};
 use crate::icons::Icons;
 use crate::progress::Progress;
 use crate::render::{Renderer, has_ext};
+use crate::shelf::Shelf;
 
 const EXTS: [&str; 4] = ["pdf", "epub", "cbz", "cbr"];
 const TILE: f32 = 170.0;
@@ -90,7 +91,7 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
     }
 }
 
-fn home() -> PathBuf {
+pub fn home() -> PathBuf {
     std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| ".".into())
@@ -117,31 +118,64 @@ pub fn default_root() -> PathBuf {
 /// A grid of covers. Rows wrap, so the column count follows the window
 /// width: portrait and landscape need no special case.
 pub fn view(
-    books: Rc<Vec<Book>>,
+    shelf: Shelf,
     r: Renderer,
     progress: Progress,
     icons: Rc<Icons>,
     open: impl Fn(&mut EventCx, usize) + Clone + 'static,
+    settings: impl Fn(&mut EventCx) + Clone + 'static,
 ) -> Element {
     let notifier = r.notifier.clone();
-    let grid = watch(&notifier, move || {
-        let tiles: Vec<Element> = books
-            .iter()
-            .enumerate()
-            .map(|(i, b)| tile(b, &r, &progress, i, open.clone()))
-            .collect();
-        row(tiles)
-            .wrap()
-            .gap(16.0)
-            .padding(16.0)
-            .justify(JustifyContent::CENTER)
-    });
+    let body: Element = if shelf.books().is_empty() {
+        let go = settings.clone();
+        column([
+            text("No comics found in the folders you chose.")
+                .size(18.0)
+                .color(Role::Ink)
+                .into(),
+            button(
+                row([
+                    dfui::widgets::icon(&icons.settings).color(Role::Ink).into(),
+                    text("Choose folders").color(Role::Ink).into(),
+                ])
+                .gap(8.0)
+                .align(AlignItems::CENTER),
+            )
+            .color(Role::Surface)
+            .on_click(move |cx| go(cx))
+            .into(),
+        ])
+        .gap(16.0)
+        .fill()
+        .align(AlignItems::CENTER)
+        .justify(JustifyContent::CENTER)
+        .into()
+    } else {
+        let grid = watch(&notifier, move || {
+            let books = shelf.books();
+            let tiles: Vec<Element> = books
+                .iter()
+                .enumerate()
+                .map(|(i, b)| tile(b, &r, &progress, i, open.clone()))
+                .collect();
+            row(tiles)
+                .wrap()
+                .gap(16.0)
+                .padding(16.0)
+                .justify(JustifyContent::CENTER)
+        });
+        scroll(grid).fill().into()
+    };
     column([
         // Escape here quits; in the reader it returns to this screen.
         on_back(|_| std::process::exit(0)).into(),
         row([
             text("Comics").size(26.0).color(Role::Ink).into(),
             spacer().grow(1.0).into(),
+            icon_button(&icons.settings)
+                .color(Role::Ink)
+                .on_click(move |cx| settings(cx))
+                .into(),
             icon_button(&icons.power)
                 .color(Role::Ink)
                 .on_click(|_| std::process::exit(0))
@@ -150,7 +184,7 @@ pub fn view(
         .align(AlignItems::CENTER)
         .padding_xy(16.0, 8.0)
         .into(),
-        scroll(grid).fill().into(),
+        body,
     ])
     .fill()
     .into()

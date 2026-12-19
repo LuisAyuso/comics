@@ -3,29 +3,31 @@ pub mod library;
 pub mod progress;
 pub mod reader;
 pub mod render;
+mod settings;
+pub mod shelf;
 
-use std::path::Path;
 use std::rc::Rc;
 
 use dfui::widgets::{Styled, stateful};
-use dfui::{App, Color, Element, Theme};
+use dfui::{App, Color, Element, EventCx, Theme};
 
 use icons::Icons;
-use library::Book;
 use progress::Progress;
 use reader::SharedUi;
 use render::Renderer;
+use shelf::Shelf;
 
 #[derive(Clone, Copy, Default, PartialEq)]
 enum Screen {
     #[default]
     Library,
     Reader(usize),
+    Settings,
 }
 
-/// The app: a library screen and a reader screen.
+/// The app: the library, the reader and the settings.
 pub struct Comics {
-    books: Rc<Vec<Book>>,
+    shelf: Shelf,
     renderer: Renderer,
     progress: Progress,
     icons: Rc<Icons>,
@@ -34,52 +36,66 @@ pub struct Comics {
 }
 
 impl Comics {
-    pub fn new(root: &Path) -> Self {
-        let books = library::scan(root);
-        eprintln!("{} comics in {}", books.len(), root.display());
+    pub fn new(shelf: Shelf) -> Self {
+        eprintln!(
+            "{} comics in {} folders",
+            shelf.books().len(),
+            shelf.folders().len()
+        );
         Comics {
-            books: Rc::new(books),
+            shelf,
             renderer: Renderer::start(),
             progress: Progress::load(),
             icons: Rc::new(Icons::load()),
             ui: SharedUi::default(),
         }
     }
+
+    pub fn shelf(&self) -> &Shelf {
+        &self.shelf
+    }
 }
 
 impl App for Comics {
     fn view(&self) -> Element {
-        let (books, r, progress) = (
-            self.books.clone(),
+        let (shelf, r, progress) = (
+            self.shelf.clone(),
             self.renderer.clone(),
             self.progress.clone(),
         );
         let (icons, ui) = (self.icons.clone(), self.ui.clone());
         stateful(move |screen: &Screen, h| -> Element {
+            let to_library: Rc<dyn Fn(&mut EventCx)> =
+                Rc::new(move |cx| cx.update(h, |s: &mut Screen| *s = Screen::Library));
             match *screen {
                 Screen::Library => {
-                    let (books2, progress2, ui) = (books.clone(), progress.clone(), ui.clone());
+                    let (shelf2, progress2, ui) = (shelf.clone(), progress.clone(), ui.clone());
                     library::view(
-                        books.clone(),
+                        shelf.clone(),
                         r.clone(),
                         progress.clone(),
                         icons.clone(),
                         move |cx, i| {
                             let mut u = ui.borrow_mut();
-                            u.page = progress2.page(&books2[i].path);
+                            u.page = progress2.page(&shelf2.books()[i].path);
                             u.menu = false;
                             cx.update(h, move |s: &mut Screen| *s = Screen::Reader(i))
                         },
+                        move |cx| cx.update(h, |s: &mut Screen| *s = Screen::Settings),
                     )
                 }
-                Screen::Reader(i) => reader::view(
-                    &books[i],
-                    r.clone(),
-                    progress.clone(),
-                    ui.clone(),
-                    icons.clone(),
-                    Rc::new(move |cx| cx.update(h, |s: &mut Screen| *s = Screen::Library)),
-                ),
+                Screen::Reader(i) => match shelf.books().get(i) {
+                    Some(book) => reader::view(
+                        book,
+                        r.clone(),
+                        progress.clone(),
+                        ui.clone(),
+                        icons.clone(),
+                        to_library,
+                    ),
+                    None => dfui::widgets::text("Book not found").into(),
+                },
+                Screen::Settings => settings::view(shelf.clone(), icons.clone(), to_library),
             }
         })
         .fill()
