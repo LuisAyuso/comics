@@ -76,7 +76,6 @@ and reading progress.
 
 | | |
 |---|---|
-| `COMICS_SCALE` | Physical pixels per logical pixel, for sharp pages (default `2`). |
 | `COMICS_TRACE=1` | Print each page render and how long it took. |
 | `~/.config/comics/folders.txt` | The folders from Settings, one per line. Before it exists, `~/Dokumente/comics`. |
 | `~/.config/comics/progress.txt` | The last page read in each book. |

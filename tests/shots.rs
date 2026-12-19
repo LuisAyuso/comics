@@ -81,7 +81,7 @@ fn shots() {
             x: w * 0.3,
             y: h * 0.3,
         });
-        pump(&mut b, 6);
+        b.advance(Duration::from_millis(600));
         b.event(Event::PointerUp {
             x: w * 0.3,
             y: h * 0.3,
@@ -132,7 +132,9 @@ fn menu_taps_stay_in_menu() {
 
     // The menu always opens as a toolbar along the bottom.
     b.event(Event::PointerDown { x: 240.0, y: 360.0 });
-    pump(&mut b, 6);
+    // Held on the bench's clock: the long press asks for its own frame.
+    b.advance(Duration::from_millis(600));
+    assert!(state(&mut b).2, "menu opens while still held");
     b.event(Event::PointerUp { x: 240.0, y: 360.0 });
     pump(&mut b, 2);
     assert_eq!(state(&mut b), (0, false, true), "menu opened");

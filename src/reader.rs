@@ -6,12 +6,10 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
-use dfui::taffy::{
-    AlignItems, JustifyContent, LengthPercentageAuto, Position, Rect as Edges, Size, Style,
-};
+use dfui::taffy::{AlignItems, JustifyContent, LengthPercentageAuto, Size, Style};
 use dfui::widgets::{
-    Styled, button, column, container, icon, icon_button, on_back, on_key, row, spinner, text,
-    watch,
+    Styled, block_pointer, button, column, container, icon, icon_button, on_back, on_key, row,
+    spinner, text, watch,
 };
 use dfui::{
     Bitmap, Color, Element, Event, EventCx, Instant, Key, PaintCx, Rect, Role, Shadow, Shape,
@@ -60,16 +58,6 @@ impl Default for Ui {
 }
 
 pub type SharedUi = Rc<RefCell<Ui>>;
-
-/// Physical pixels per logical one, to render pages sharp; dfui doesn't
-/// expose the window's scale factor, so `COMICS_SCALE` overrides the guess.
-fn scale() -> f32 {
-    thread_local!(static S: f32 = std::env::var("COMICS_SCALE")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(2.0));
-    S.with(|s| *s)
-}
 
 /// What the reader's widgets share for one build.
 #[derive(Clone)]
@@ -295,7 +283,7 @@ fn menu(c: &Ctx) -> Element {
             lib.set(|u| u.menu = false);
             (lib.back)(cx)
         }),
-        item(&ic.power, "Close app", |_| std::process::exit(0)),
+        item(&ic.power, "Close app", |_| dfui::quit()),
         icon_button(&ic.close)
             .color(Role::Ink)
             .on_click(move |_| hide.set(|u| u.menu = false))
@@ -316,64 +304,18 @@ fn menu(c: &Ctx) -> Element {
             offset: (0.0, 4.0),
             blur: 16.0,
         });
-    let mut panel = panel;
-    // Bounded by the screen, so the row wraps instead of running off it.
-    panel.style_mut().max_size.width = LengthPercentageAuto::percent(1.0);
-    let shielded = Element::new(Shield {
-        child: [panel.into()],
-        style: Style {
-            max_size: Size {
-                width: LengthPercentageAuto::percent(1.0),
-                height: LengthPercentageAuto::auto(),
-            },
-            ..Style::default()
-        },
-    });
+    // Bounded by the screen, so the row wraps instead of running off it;
+    // block_pointer keeps a tap on an item from also turning the page.
+    let panel = block_pointer(panel.max_fill_width()).max_fill_width();
     // Spans the bottom to centre the panel; only the panel stops touches.
-    let mut band = column([shielded])
+    column([panel.into()])
         .align(AlignItems::CENTER)
-        .padding_xy(16.0, 0.0);
-    let st = band.style_mut();
-    st.position = Position::Absolute;
-    st.inset = Edges {
-        left: LengthPercentageAuto::length(0.0),
-        right: LengthPercentageAuto::length(0.0),
-        top: LengthPercentageAuto::auto(),
-        bottom: LengthPercentageAuto::length(16.0),
-    };
-    band.into()
-}
-
-/// Keeps pointer events inside the menu from reaching the page below:
-/// dfui offers each event to every widget under the pointer until one stops
-/// it, and buttons don't, so without this a tap on an item turned the page too.
-struct Shield {
-    child: [Element; 1],
-    style: Style,
-}
-
-impl Widget for Shield {
-    fn style(&self) -> Style {
-        self.style.clone()
-    }
-
-    fn children(&self) -> &[Element] {
-        &self.child
-    }
-
-    fn event(&self, ev: &Event, ecx: &mut EventCx) {
-        let inside = match *ev {
-            Event::PointerDown { x, y }
-            | Event::PointerMove { x, y }
-            | Event::PointerUp { x, y }
-            | Event::Wheel { x, y, .. }
-            | Event::Pinch { x, y, .. } => ecx.hit(x, y),
-            _ => false,
-        };
-        if inside {
-            ecx.stop();
-        }
-    }
+        .padding_xy(16.0, 0.0)
+        .absolute()
+        .inset_left(0.0)
+        .inset_right(0.0)
+        .inset_bottom(16.0)
+        .into()
 }
 
 #[derive(Default)]
@@ -449,7 +391,7 @@ impl Widget for PageView {
         let s = c.start(c.page());
         let n = c.shown(s);
         let fit = c.ui.borrow().fit;
-        let k = scale();
+        let k = pcx.scale();
         let (want_w, want_h) = match fit {
             Fit::Height => (f32::MAX, view.h * k),
             Fit::Width => (view.w / n as f32 * k, f32::MAX),
@@ -507,7 +449,7 @@ impl Widget for PageView {
         let long = pcx.with_state(|st: &mut ViewState, pcx| {
             let p = st.press.as_mut().filter(|p| !p.moved && !p.fired)?;
             let due = p.t0 + LONG_PRESS;
-            if Instant::now() >= due {
+            if pcx.now >= due {
                 p.fired = true;
                 Some(())
             } else {
@@ -534,12 +476,12 @@ impl Widget for PageView {
                 st.press = Some(Press {
                     at: (x, y),
                     last: (x, y),
-                    t0: Instant::now(),
+                    t0: ecx.now,
                     moved: false,
                     fired: false,
                 });
-                // Paints, which times the long press.
-                ecx.request_redraw();
+                // Paints when the press turns long, to open the menu.
+                ecx.request_frame_at(ecx.now + LONG_PRESS);
                 Act::None
             }
             Event::PointerMove { x, y } => {
@@ -559,7 +501,7 @@ impl Widget for PageView {
             }
             Event::PointerUp { .. } => match st.press.take() {
                 Some(p) if !p.moved && !p.fired => {
-                    if p.t0.elapsed() < LONG_PRESS {
+                    if ecx.now < p.t0 + LONG_PRESS {
                         Act::Tap
                     } else {
                         Act::Menu

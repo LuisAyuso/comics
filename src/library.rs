@@ -172,7 +172,7 @@ pub fn view(
     };
     column([
         // Escape here quits; in the reader it returns to this screen.
-        on_back(|_| std::process::exit(0)).into(),
+        on_back(|_| dfui::quit()).into(),
         row([
             text("Comics").size(26.0).color(Role::Ink).into(),
             spacer().grow(1.0).into(),
@@ -182,7 +182,7 @@ pub fn view(
                 .into(),
             icon_button(&icons.power)
                 .color(Role::Ink)
-                .on_click(|_| std::process::exit(0))
+                .on_click(|_| dfui::quit())
                 .into(),
         ])
         .align(AlignItems::CENTER)
