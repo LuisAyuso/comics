@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Comics
+GenericName=Comic reader
+Comment=Fullscreen reader for PDF, EPUB, CBZ and CBR comics
+# @BIN@ is replaced by install.sh. Comics come from the folders chosen in
+# Settings, so no files are passed.
+Exec=@BIN@
+Terminal=false
+Icon=comics
+StartupWMClass=comics
+Categories=Graphics;Viewer;
+Keywords=comic;manga;reader;pdf;epub;cbz;cbr;

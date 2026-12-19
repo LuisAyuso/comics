@@ -63,6 +63,17 @@ cargo run --release                     # the folders chosen in Settings
 cargo run --release -- ~/Comics ~/Manga  # these folders, for this run only
 ```
 
+### Install
+
+```sh
+./dist/linux/install.sh              # build, then install for your user
+./dist/linux/install.sh --uninstall  # remove it again
+```
+
+The installer puts the binary in `~/.local/bin/comics`, adds **Comics** to
+the application menu and installs its icon. Uninstalling keeps your settings
+and reading progress.
+
 | | |
 |---|---|
 | `COMICS_SCALE` | Physical pixels per logical pixel, for sharp pages (default `2`). |
@@ -95,6 +106,7 @@ folder through Settings.
 | `src/reader.rs` | The page view (drag, tap, long press) and the toolbar. |
 | `src/progress.rs` | Last page per book. |
 | `src/icons.rs` | [Lucide](https://lucide.dev) icons, converted with dfui's `svg2path`. |
+| `dist/` | The app icon, the desktop entry and the installer. |
 
 ## License
 
