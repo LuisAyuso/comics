@@ -1,0 +1,151 @@
+//! Screenshots of the library and the reader in portrait and landscape,
+//! written to `target/shots/` to look at. Needs a GPU and the comics folder:
+//! `cargo test --release -- --ignored`.
+
+use std::path::Path;
+use std::time::Duration;
+
+use dfui::{Bench, Event, Key, Pixels};
+use mupdf::{Colorspace, ImageFormat, Pixmap};
+
+/// The render thread runs in real time, the bench on a virtual clock: give
+/// the thread time, then let the bench pick up what it finished.
+fn pump(b: &mut Bench<comics::Comics>, rounds: u32) {
+    for _ in 0..rounds {
+        std::thread::sleep(Duration::from_millis(150));
+        b.advance(Duration::from_millis(20));
+    }
+}
+
+fn save(p: &Pixels, name: &str) {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/shots");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut pix = Pixmap::new_with_w_h(
+        &Colorspace::device_rgb(),
+        p.width as i32,
+        p.height as i32,
+        true,
+    )
+    .unwrap();
+    pix.samples_mut().copy_from_slice(&p.rgba);
+    pix.save_as(dir.join(name).to_str().unwrap(), ImageFormat::PNG)
+        .unwrap();
+}
+
+fn tap(b: &mut Bench<comics::Comics>, x: f32, y: f32) {
+    b.event(Event::PointerDown { x, y });
+    b.event(Event::PointerUp { x, y });
+}
+
+#[test]
+#[ignore]
+fn shots() {
+    let config = std::env::temp_dir().join(format!("comics-shots-{}", std::process::id()));
+    // SAFETY: set before any other thread starts.
+    unsafe { std::env::set_var("XDG_CONFIG_HOME", &config) };
+    // Which cover to open: x, y in the library grid.
+    let tile = std::env::var("COMICS_SHOTS_TILE")
+        .ok()
+        .and_then(|s| {
+            let (x, y) = s.split_once(',')?;
+            Some((x.parse().ok()?, y.parse().ok()?))
+        })
+        .unwrap_or((180.0, 200.0));
+    let root = std::env::var_os("COMICS_SHOTS_ROOT")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(comics::library::default_root);
+
+    for (name, size) in [
+        ("portrait", (800.0, 1200.0)),
+        ("landscape", (1200.0, 800.0)),
+    ] {
+        let mut b = Bench::new(comics::Comics::new(&root), size);
+        pump(&mut b, 20);
+        save(&b.shot(1.0), &format!("library_{name}.png"));
+
+        let (w, h) = size;
+        let (tx, ty) = tile;
+        tap(&mut b, tx, ty);
+        pump(&mut b, 20);
+        save(&b.shot(1.0), &format!("reader_{name}_first.png"));
+
+        tap(&mut b, w / 2.0, h / 2.0);
+        pump(&mut b, 20);
+        save(&b.shot(1.0), &format!("reader_{name}_tapped.png"));
+
+        // Held still past the long-press time: the menu opens where it is.
+        b.event(Event::PointerDown {
+            x: w * 0.3,
+            y: h * 0.3,
+        });
+        pump(&mut b, 6);
+        b.event(Event::PointerUp {
+            x: w * 0.3,
+            y: h * 0.3,
+        });
+        pump(&mut b, 2);
+        save(&b.shot(1.0), &format!("reader_{name}_menu.png"));
+
+        b.update(|a| {
+            let mut u = a.ui.borrow_mut();
+            u.fit = comics::reader::Fit::Width;
+            u.menu = false;
+        });
+        pump(&mut b, 20);
+        save(&b.shot(1.0), &format!("reader_{name}_fitwidth.png"));
+        b.update(|a| a.ui.borrow_mut().fit = comics::reader::Fit::Height);
+
+        b.event(Event::Key(Key::Right));
+        pump(&mut b, 20);
+        save(&b.shot(1.0), &format!("reader_{name}_key.png"));
+    }
+    let _ = std::fs::remove_dir_all(config);
+}
+
+/// Taps on the menu act on the menu only, never on the page below it.
+#[test]
+#[ignore]
+fn menu_taps_stay_in_menu() {
+    let config = std::env::temp_dir().join(format!("comics-menu-{}", std::process::id()));
+    // SAFETY: set before any other thread starts.
+    unsafe { std::env::set_var("XDG_CONFIG_HOME", &config) };
+    let root = comics::library::default_root();
+    let mut b = Bench::new(comics::Comics::new(&root), (800.0, 1200.0));
+    pump(&mut b, 10);
+    tap(&mut b, 180.0, 200.0);
+    pump(&mut b, 10);
+
+    let state = |b: &mut Bench<comics::Comics>| {
+        let mut out = None;
+        b.update(|a| {
+            let u = a.ui.borrow();
+            out = Some((u.page, u.fit == comics::reader::Fit::Width, u.menu));
+        });
+        out.unwrap()
+    };
+
+    // The menu always opens as a toolbar along the bottom.
+    b.event(Event::PointerDown { x: 240.0, y: 360.0 });
+    pump(&mut b, 6);
+    b.event(Event::PointerUp { x: 240.0, y: 360.0 });
+    pump(&mut b, 2);
+    assert_eq!(state(&mut b), (0, false, true), "menu opened");
+
+    tap(&mut b, 403.0, 1154.0); // Fit width
+    pump(&mut b, 2);
+    assert_eq!(state(&mut b), (0, true, true), "fit changed, page kept");
+
+    tap(&mut b, 75.0, 1154.0); // the page count, not a button
+    pump(&mut b, 2);
+    assert_eq!(state(&mut b), (0, true, true), "background tap ignored");
+
+    tap(&mut b, 290.0, 1154.0); // Next
+    pump(&mut b, 2);
+    assert_eq!(state(&mut b), (1, true, true), "next turns one page");
+
+    tap(&mut b, 400.0, 500.0); // the page, above the menu
+    pump(&mut b, 2);
+    assert_eq!(state(&mut b), (2, true, true), "page tap still turns");
+
+    let _ = std::fs::remove_dir_all(config);
+}

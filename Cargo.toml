@@ -1,0 +1,12 @@
+[package]
+name = "comics"
+version = "0.1.0"
+edition = "2024"
+description = "Fullscreen comic reader for Linux tablets, built on dfui"
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/LuisAyuso/comics"
+publish = false
+
+[dependencies]
+dfui = "0.3"
+mupdf = { version = "0.8", default-features = false, features = ["cbz", "epub", "html", "img", "base14-fonts"] }
