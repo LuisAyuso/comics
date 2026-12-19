@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      # MuPDF is built from source on the first run; the cache keeps it.
+      - uses: Swatinem/rust-cache@v2
+      # bindgen (mupdf-sys) needs libclang; winit needs the Wayland and xkb headers.
+      - run: sudo apt-get update && sudo apt-get install -y libclang-dev libwayland-dev libxkbcommon-dev libudev-dev
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      # The screenshot tests are #[ignore]d: they need a GPU and a comics folder.
+      - run: cargo test --locked
+      - run: cargo build --release --locked
