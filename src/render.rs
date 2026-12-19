@@ -365,27 +365,42 @@ fn file_hash(path: &Path) -> u64 {
 }
 
 /// Covers are kept on disk as raw RGBA behind a small header, so the next
-/// start shows them without opening any comic.
+/// start shows them without opening any comic. An EPUB's cover is the image
+/// its metadata names, since its first page is often blank or a title page.
+/// A cover that comes out blank is an error: the library shows the title.
 fn cover(docs: &mut Vec<(PathBuf, Doc)>, path: &Path) -> Result<Bitmap, String> {
+    // EPUB covers changed from the first page to the named image: a new
+    // name renders them again.
+    let tag = if has_ext(path, "epub") { "-epub2" } else { "" };
     let file = cache_dir()
         .join("covers")
-        .join(format!("{:016x}.rgba", file_hash(path)));
+        .join(format!("{:016x}{tag}.rgba", file_hash(path)));
     if let Ok(data) = std::fs::read(&file)
         && data.len() > 8
     {
         let w = u32::from_le_bytes(data[0..4].try_into().unwrap());
         let h = u32::from_le_bytes(data[4..8].try_into().unwrap());
         if data.len() as u64 == 8 + w as u64 * h as u64 * 4 {
-            return Ok(Bitmap::from_rgba8(w, h, data[8..].to_vec()));
+            return checked(w, h, data[8..].to_vec());
         }
     }
-    let (w, h, rgba) = match open(docs, path)? {
-        Doc::Mupdf(d) => render_rgba(d, 0, COVER_WIDTH)?,
-        Doc::Images(v) => render_rgba(
-            &Document::open(v[0].as_path()).map_err(|e| e.to_string())?,
-            0,
-            COVER_WIDTH,
-        )?,
+    let named = has_ext(path, "epub")
+        .then(|| epub_cover(path))
+        .flatten()
+        .and_then(|(bytes, name)| {
+            let doc = Document::from_bytes(&bytes, &name).ok()?;
+            render_rgba(&doc, 0, COVER_WIDTH).ok()
+        });
+    let (w, h, rgba) = match named {
+        Some(c) => c,
+        None => match open(docs, path)? {
+            Doc::Mupdf(d) => render_rgba(d, 0, COVER_WIDTH)?,
+            Doc::Images(v) => render_rgba(
+                &Document::open(v[0].as_path()).map_err(|e| e.to_string())?,
+                0,
+                COVER_WIDTH,
+            )?,
+        },
     };
     let _ = std::fs::create_dir_all(file.parent().unwrap());
     let mut out = Vec::with_capacity(8 + rgba.len());
@@ -393,7 +408,110 @@ fn cover(docs: &mut Vec<(PathBuf, Doc)>, path: &Path) -> Result<Bitmap, String> 
     out.extend_from_slice(&h.to_le_bytes());
     out.extend_from_slice(&rgba);
     let _ = std::fs::write(&file, out);
-    Ok(Bitmap::from_rgba8(w, h, rgba))
+    checked(w, h, rgba)
+}
+
+fn checked(w: u32, h: u32, rgba: Vec<u8>) -> Result<Bitmap, String> {
+    match blank(&rgba) {
+        true => Err("the cover is blank".into()),
+        false => Ok(Bitmap::from_rgba8(w, h, rgba)),
+    }
+}
+
+/// Nearly all white: under half a percent of the pixels have any ink.
+pub fn blank(rgba: &[u8]) -> bool {
+    let px: Vec<&[u8; 4]> = rgba.as_chunks::<4>().0.iter().step_by(7).collect();
+    let ink = px.iter().filter(|p| p[0].min(p[1]).min(p[2]) < 225).count();
+    ink * 200 < px.len()
+}
+
+/// The cover image an EPUB's metadata names, and its name, which tells
+/// MuPDF its format.
+fn epub_cover(path: &Path) -> Option<(Vec<u8>, String)> {
+    let read = |entry: &str| -> Option<Vec<u8>> {
+        let out = std::process::Command::new("bsdtar")
+            .arg("-xOf")
+            .arg(path)
+            .arg(entry)
+            .output()
+            .ok()?;
+        (out.status.success() && !out.stdout.is_empty()).then_some(out.stdout)
+    };
+    let container = String::from_utf8(read("META-INF/container.xml")?).ok()?;
+    let opf_path = attr(&container, "full-path")?.to_string();
+    let opf = String::from_utf8_lossy(&read(&opf_path)?).into_owned();
+    let href = cover_href(&opf)?;
+    let dir = opf_path.rsplit_once('/').map_or("", |(d, _)| d);
+    let entry = resolve(dir, &href);
+    Some((read(&entry)?, entry))
+}
+
+/// The cover's path in the OPF: `<meta name="cover" content=ID>` names a
+/// manifest item (EPUB 2), or an item has `properties="cover-image"` (EPUB 3).
+pub fn cover_href(opf: &str) -> Option<String> {
+    let tags = |name: &'static str| {
+        opf.split('<')
+            .filter(move |t| t.starts_with(name))
+            .map(|t| t.split('>').next().unwrap_or(t))
+    };
+    let items: Vec<&str> = tags("item ").collect();
+    let id = tags("meta ")
+        .find(|t| attr(t, "name") == Some("cover"))
+        .and_then(|t| attr(t, "content"));
+    let image = |t: &&&str| attr(t, "media-type").is_some_and(|m| m.starts_with("image/"));
+    let by_id = id.and_then(|id| {
+        items
+            .iter()
+            .filter(image)
+            .find(|t| attr(t, "id") == Some(id) || attr(t, "href").is_some_and(|h| h.ends_with(id)))
+    });
+    let by_prop = || {
+        items.iter().find(|t| {
+            attr(t, "properties").is_some_and(|p| p.split(' ').any(|p| p == "cover-image"))
+        })
+    };
+    by_id
+        .or_else(by_prop)
+        .and_then(|t| attr(t, "href"))
+        .map(String::from)
+}
+
+/// The value of `name="…"` (or single quotes) in a tag.
+fn attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let mut rest = tag;
+    while let Some(i) = rest.find(name) {
+        let before = rest[..i].chars().last();
+        let after = rest[i + name.len()..].trim_start();
+        rest = &rest[i + name.len()..];
+        if before.is_some_and(|c| !c.is_whitespace()) {
+            continue;
+        }
+        let Some(after) = after.strip_prefix('=') else {
+            continue;
+        };
+        let after = after.trim_start();
+        let q = after.chars().next()?;
+        if q != '"' && q != '\'' {
+            continue;
+        }
+        return after[1..].split(q).next();
+    }
+    None
+}
+
+/// `href` relative to the folder `dir` inside the archive, with `..` resolved.
+fn resolve(dir: &str, href: &str) -> String {
+    let mut parts: Vec<&str> = dir.split('/').filter(|p| !p.is_empty()).collect();
+    for p in href.split('/') {
+        match p {
+            ".." => {
+                parts.pop();
+            }
+            "." | "" => {}
+            p => parts.push(p),
+        }
+    }
+    parts.join("/")
 }
 
 pub fn has_ext(path: &Path, ext: &str) -> bool {
@@ -446,5 +564,34 @@ fn collect_images(dir: &Path, out: &mut Vec<PathBuf>) {
         {
             out.push(p);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_cover_in_epub_2_and_3_metadata() {
+        let v2 = r#"<package><metadata><meta content="Cover_A1.jpg" name="cover" />
+            </metadata><manifest><item href="Text/cover.xhtml" id="cover" media-type="application/xhtml+xml"/>
+            <item href="Images/Cover_A1.jpg" id="Cover_A1.jpg" media-type="image/jpeg"/></manifest>"#;
+        assert_eq!(cover_href(v2).as_deref(), Some("Images/Cover_A1.jpg"));
+        let v3 = r#"<item id="c" href='img/front.png' media-type="image/png" properties="cover-image"/>"#;
+        assert_eq!(cover_href(v3).as_deref(), Some("img/front.png"));
+        assert_eq!(cover_href("<item id='x' href='a.xhtml'/>"), None);
+        assert_eq!(resolve("OEBPS", "../Images/a.jpg"), "Images/a.jpg");
+        assert_eq!(resolve("", "OEBPS/a.jpg"), "OEBPS/a.jpg");
+    }
+
+    #[test]
+    fn white_pages_are_blank() {
+        let white = [255u8; 4 * 1000];
+        assert!(blank(&white));
+        let mut page = white;
+        for p in page.as_chunks_mut::<4>().0.iter_mut().step_by(3) {
+            p[..3].copy_from_slice(&[20, 20, 20]);
+        }
+        assert!(!blank(&page));
     }
 }

@@ -232,7 +232,7 @@ fn reset_progress_from_library() {
         let (x, y) = s.split_once(',').unwrap();
         (x.parse().unwrap(), y.parse().unwrap())
     };
-    let (x, y) = pos("COMICS_SHOTS_CROSS", "465,400");
+    let (x, y) = pos("COMICS_SHOTS_CROSS", "465,360");
     tap(&mut b, x, y);
     pump(&mut b, 2);
     let saved = std::fs::read_to_string(&file).unwrap();
@@ -242,7 +242,7 @@ fn reset_progress_from_library() {
     );
     assert!(saved.contains(read.to_str().unwrap()), "read book kept");
 
-    let (x, y) = pos("COMICS_SHOTS_TICK", "259,382");
+    let (x, y) = pos("COMICS_SHOTS_TICK", "259,360");
     tap(&mut b, x, y);
     pump(&mut b, 2);
     save(&b.shot(1.0), "library_reset.png");
@@ -320,3 +320,41 @@ fn refresh_finds_new_books() {
     assert_eq!(count(&mut b), 3);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// A blank first page gets a title card instead; an EPUB shows the cover its
+/// metadata names. `COMICS_SHOTS_EPUBS` is a folder of EPUBs to add.
+#[test]
+#[ignore]
+fn covers_and_title_cards() {
+    let dir = std::env::temp_dir().join(format!("comics-covers-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(
+        flat_root().join("bprd_1948.pdf"),
+        dir.join("A comic with a cover.pdf"),
+    )
+    .unwrap();
+    // One white page: no cover to show.
+    std::fs::write(dir.join("A book without a cover.pdf"), BLANK_PDF).unwrap();
+    let epubs = std::env::var_os("COMICS_SHOTS_EPUBS")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| comics::library::default_root().join("da secret /Da Secret Things 13"));
+    for e in std::fs::read_dir(&epubs).into_iter().flatten().flatten() {
+        if e.path().extension().is_some_and(|x| x == "epub") {
+            std::fs::copy(e.path(), dir.join(e.file_name())).unwrap();
+        }
+    }
+    let shelf = comics::shelf::Shelf::temporary(vec![dir.clone()]);
+    let mut b = Bench::new(comics::Comics::new(shelf), (800.0, 1200.0));
+    pump(&mut b, 12);
+    save(&b.shot(1.0), "covers.png");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+const BLANK_PDF: &[u8] = b"%PDF-1.4
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
+3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 400 600] >> endobj
+trailer << /Root 1 0 R >>
+%%EOF
+";

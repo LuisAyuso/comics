@@ -606,11 +606,12 @@ fn folder_tile(
     let (cw, ch) = ((TILE - GAP) / 2.0, (COVER_H - GAP) / 2.0);
     let shown = f.preview(4);
     let cell = |k: usize| -> Element {
-        let inner: Element = match shown.get(k).map(|&i| r.cover(&books[i].path)) {
-            Some(Some(Some(bmp))) => {
+        let inner: Element = match shown.get(k).map(|&i| (i, r.cover(&books[i].path))) {
+            Some((_, Some(Some(bmp)))) => {
                 let w = (ch * bmp.width() as f32 / bmp.height().max(1) as f32).min(cw);
                 dfui::widgets::image(bmp).width(w).radius(4.0).into()
             }
+            Some((i, Some(None))) => title_card(&books[i].title, cw * 0.7, ch, 9.0, 8),
             _ => spacer().into(),
         };
         container(inner)
@@ -711,31 +712,23 @@ fn tile(
             let w = (COVER_H * bmp.width() as f32 / bmp.height().max(1) as f32).min(TILE);
             dfui::widgets::image(bmp).width(w).radius(6.0).into()
         }
-        other => container(text(if other.is_some() { "?" } else { "…" }).size(28.0))
-            .width(TILE * 0.68)
+        // No cover, or a blank one: the title is all there is to go by.
+        Some(None) => title_card(&b.title, TILE * 0.7, COVER_H, 17.0, 10),
+        None => container(text("…").size(28.0))
+            .width(TILE * 0.7)
             .height(COVER_H)
             .radius(6.0)
-            .bg(Role::Surface)
+            .bg(Role::Selected)
             .align(AlignItems::CENTER)
             .justify(JustifyContent::CENTER)
             .into(),
     };
     let book = button(
-        column([
-            container(cover)
-                .width(TILE)
-                .height(COVER_H)
-                .align(AlignItems::CENTER)
-                .justify(JustifyContent::CENTER)
-                .into(),
-            text(&b.title)
-                .size(14.0)
-                .color(Role::Ink)
-                .max_lines(2)
-                .width(TILE)
-                .into(),
-        ])
-        .gap(6.0),
+        container(cover)
+            .width(TILE)
+            .height(COVER_H)
+            .align(AlignItems::CENTER)
+            .justify(JustifyContent::CENTER),
     )
     .color(Role::Surface)
     .padding(0.0)
@@ -782,6 +775,24 @@ fn tile(
         .bg(Role::Surface)
         .radius(8.0)
         .into()
+}
+
+/// A stand-in cover: the title in dark text on white, like a plain book.
+fn title_card(title: &str, w: f32, h: f32, size: f32, lines: usize) -> Element {
+    container(
+        text(title)
+            .size(size)
+            .color(Color::hex(0x202024))
+            .max_lines(lines),
+    )
+    .width(w)
+    .height(h)
+    .padding(w * 0.08)
+    .radius(6.0)
+    .bg(Color::WHITE)
+    .align(AlignItems::CENTER)
+    .justify(JustifyContent::CENTER)
+    .into()
 }
 
 fn progress_bar(frac: f32) -> Element {

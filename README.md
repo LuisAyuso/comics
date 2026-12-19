@@ -20,6 +20,10 @@ it to landscape for two pages side by side.
   folders without comics are hidden.
 - A folder tree beside the grid in landscape, in a drawer in portrait. The
   grid fits its column count to the window.
+- **Covers only**, no titles under them. An EPUB shows the cover image its
+  metadata names, since its first page is often blank. A book with no
+  usable cover (it fails to render, or comes out blank) shows its title on
+  white instead.
 - **Portrait and landscape.** When the desktop rotates the screen, the
   window just gets a new size. Landscape shows two pages side by side
   (optional).
