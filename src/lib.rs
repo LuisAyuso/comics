@@ -38,7 +38,11 @@ pub struct Comics {
 
 impl Comics {
     pub fn new(shelf: Shelf) -> Self {
-        Self::with_progress(shelf, Progress::load())
+        let app = Self::with_progress(shelf, Progress::load());
+        app.ui
+            .borrow_mut()
+            .load_zoom(library::config_dir().join("zoom.txt"));
+        app
     }
 
     /// With reading progress from somewhere else than the config directory.

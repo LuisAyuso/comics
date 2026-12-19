@@ -34,6 +34,7 @@ pub struct Icons {
     pub refresh: Shape,
     pub folder: Shape,
     pub expanded: Shape,
+    pub crop: Shape,
 }
 
 impl Icons {
@@ -57,6 +58,7 @@ impl Icons {
             refresh: load!("refresh-cw"),
             folder: load!("folder"),
             expanded: load!("chevron-down"),
+            crop: load!("crop"),
         }
     }
 }

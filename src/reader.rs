@@ -9,7 +9,7 @@ use std::time::Duration;
 use dfui::taffy::{AlignItems, JustifyContent, LengthPercentageAuto, Size, Style};
 use dfui::widgets::{
     Styled, block_pointer, button, column, container, icon, icon_button, on_back, on_key, row,
-    spinner, text, watch,
+    slider, spinner, text, watch,
 };
 use dfui::{
     Bitmap, Color, Element, Event, EventCx, Instant, Key, PaintCx, Rect, Role, Shadow, Shape,
@@ -20,6 +20,9 @@ use crate::icons::Icons;
 use crate::library::Book;
 use crate::progress::Progress;
 use crate::render::Renderer;
+
+/// The most the crop slider zooms in: a sixth of each edge cut away.
+pub const MAX_ZOOM: f32 = 1.5;
 
 /// Pages rendered ahead of the ones on screen.
 const READ_AHEAD: u32 = 3;
@@ -41,7 +44,57 @@ pub struct Ui {
     /// Pairs pages 0–1, 2–3… instead of the cover alone, then 1–2, 3–4…
     pub offset: bool,
     pub menu: bool,
+    /// The crop bar is open above the menu.
+    pub crop: bool,
+    /// How far each page is zoomed about its centre to cut its margins
+    /// away, in portrait and in landscape: 1 shows the whole page.
+    pub zoom: [f32; 2],
+    /// Where the zoom is kept; none keeps it in memory only.
+    zoom_file: Option<PathBuf>,
     landscape: bool,
+}
+
+impl Ui {
+    /// Reads the zooms from `file` and keeps them there from now on. Lines
+    /// are `portrait 1.12` and `landscape 1.05`.
+    pub fn load_zoom(&mut self, file: PathBuf) {
+        for line in std::fs::read_to_string(&file).unwrap_or_default().lines() {
+            let Some((k, v)) = line.split_once(' ') else {
+                continue;
+            };
+            let Ok(v) = v.trim().parse::<f32>() else {
+                continue;
+            };
+            let v = v.clamp(1.0, MAX_ZOOM);
+            match k {
+                "portrait" => self.zoom[0] = v,
+                "landscape" => self.zoom[1] = v,
+                _ => {}
+            }
+        }
+        self.zoom_file = Some(file);
+    }
+
+    /// The zoom for the screen's current shape.
+    pub fn current_zoom(&self) -> f32 {
+        self.zoom[self.landscape as usize]
+    }
+
+    fn set_zoom(&mut self, z: f32) {
+        // As precise as the file keeps it, so a restart changes nothing.
+        let z = (z.clamp(1.0, MAX_ZOOM) * 1000.0).round() / 1000.0;
+        self.zoom[self.landscape as usize] = z;
+        if let Some(f) = &self.zoom_file {
+            if let Some(dir) = f.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            let text = format!(
+                "portrait {:.3}\nlandscape {:.3}\n",
+                self.zoom[0], self.zoom[1]
+            );
+            let _ = std::fs::write(f, text);
+        }
+    }
 }
 
 impl Default for Ui {
@@ -52,6 +105,9 @@ impl Default for Ui {
             two: true,
             offset: false,
             menu: false,
+            crop: false,
+            zoom: [1.0; 2],
+            zoom_file: None,
             landscape: false,
         }
     }
@@ -223,9 +279,9 @@ fn item(shape: &Shape, label: impl Into<String>, f: impl Fn(&mut EventCx) + 'sta
 /// A toolbar at the bottom centre, always in the same place. Its entries
 /// sit in a row and wrap to more lines when the screen is too narrow.
 fn menu(c: &Ctx) -> Element {
-    let (page, fit, two_on, landscape) = {
+    let (page, fit, two_on, landscape, crop_on) = {
         let u = c.ui.borrow();
-        (u.page, u.fit, u.two, u.landscape)
+        (u.page, u.fit, u.two, u.landscape, u.crop)
     };
     let ic = &c.icons;
     let s = c.start(page.min(c.count - 1));
@@ -263,6 +319,10 @@ fn menu(c: &Ctx) -> Element {
         item(&ic.prev, "Prev", move |_| prev.go(prev.prev(prev.page()))),
         item(&ic.next, "Next", move |_| next.go(next.next(next.page()))),
         fit_item,
+        {
+            let c = c.clone();
+            item(&ic.crop, "Crop", move |_| c.set(|u| u.crop = !u.crop))
+        },
     ];
     // Entries that can't act here are left out rather than greyed.
     if landscape {
@@ -286,7 +346,12 @@ fn menu(c: &Ctx) -> Element {
         item(&ic.power, "Close app", |_| dfui::quit()),
         icon_button(&ic.close)
             .color(Role::Ink)
-            .on_click(move |_| hide.set(|u| u.menu = false))
+            .on_click(move |_| {
+                hide.set(|u| {
+                    u.menu = false;
+                    u.crop = false;
+                })
+            })
             .into(),
     ]);
     let body = row(items)
@@ -295,7 +360,27 @@ fn menu(c: &Ctx) -> Element {
         .align(AlignItems::CENTER)
         .justify(JustifyContent::CENTER);
 
-    let panel = container(body)
+    let mut panels = Vec::new();
+    if crop_on {
+        panels.push(floating(crop_bar(c), Some(460.0)));
+    }
+    panels.push(floating(body, None));
+    // Spans the bottom to centre the panels; only the panels stop touches.
+    column(panels)
+        .gap(10.0)
+        .align(AlignItems::CENTER)
+        .padding_xy(16.0, 0.0)
+        .absolute()
+        .inset_left(0.0)
+        .inset_right(0.0)
+        .inset_bottom(16.0)
+        .into()
+}
+
+/// A floating panel, bounded by the screen so its row wraps instead of
+/// running off it; block_pointer keeps a tap on it from turning the page.
+fn floating(body: impl Into<Element>, width: Option<f32>) -> Element {
+    let mut panel = container(body)
         .bg(Role::Surface)
         .radius(14.0)
         .padding(8.0)
@@ -304,18 +389,53 @@ fn menu(c: &Ctx) -> Element {
             offset: (0.0, 4.0),
             blur: 16.0,
         });
-    // Bounded by the screen, so the row wraps instead of running off it;
-    // block_pointer keeps a tap on an item from also turning the page.
-    let panel = block_pointer(panel.max_fill_width()).max_fill_width();
-    // Spans the bottom to centre the panel; only the panel stops touches.
-    column([panel.into()])
-        .align(AlignItems::CENTER)
-        .padding_xy(16.0, 0.0)
-        .absolute()
-        .inset_left(0.0)
-        .inset_right(0.0)
-        .inset_bottom(16.0)
+    if let Some(w) = width {
+        panel = panel.width(w);
+    }
+    block_pointer(panel.max_fill_width())
+        .max_fill_width()
         .into()
+}
+
+/// The second bar: a slider that zooms the pages in to cut their margins
+/// away, kept apart for portrait and landscape.
+fn crop_bar(c: &Ctx) -> Element {
+    let (z, landscape) = {
+        let u = c.ui.borrow();
+        (u.current_zoom(), u.landscape)
+    };
+    let (set, reset) = (c.clone(), c.clone());
+    row([
+        icon(&c.icons.crop)
+            .color(Role::Ink)
+            .padding_xy(8.0, 0.0)
+            .into(),
+        slider(z, 1.0..=MAX_ZOOM)
+            .on_change(move |_, v| set.set(|u| u.set_zoom(v)))
+            .grow(1.0)
+            .shrink(1.0)
+            .min_width(0.0)
+            .into(),
+        text(format!("{:.0}%", z * 100.0))
+            .size(16.0)
+            .color(Role::Ink)
+            .width(52.0)
+            .into(),
+        text(if landscape { "Landscape" } else { "Portrait" })
+            .size(14.0)
+            .color(Role::Muted)
+            .into(),
+        button(text("Reset").size(14.0).color(Role::Ink))
+            .color(Role::Surface)
+            .flat()
+            .padding_xy(10.0, 8.0)
+            .on_click(move |_| reset.set(|u| u.set_zoom(1.0)))
+            .into(),
+    ])
+    .gap(8.0)
+    .align(AlignItems::CENTER)
+    .fill_width()
+    .into()
 }
 
 #[derive(Default)]
@@ -390,8 +510,12 @@ impl Widget for PageView {
 
         let s = c.start(c.page());
         let n = c.shown(s);
-        let fit = c.ui.borrow().fit;
-        let k = pcx.scale();
+        let (fit, zoom) = {
+            let u = c.ui.borrow();
+            (u.fit, u.current_zoom())
+        };
+        // Rendered as large as they show, zoomed, so the crop stays sharp.
+        let k = pcx.scale() * zoom;
         let (want_w, want_h) = match fit {
             Fit::Height => (f32::MAX, view.h * k),
             Fit::Width => (view.w / n as f32 * k, f32::MAX),
@@ -434,10 +558,18 @@ impl Widget for PageView {
         pcx.with_clip(view, |pcx| {
             for (p, a) in pages.iter().zip(&aspects) {
                 let r = Rect::new(x, y, ch * a, ch);
-                match p {
-                    Some(b) => pcx.image(r, b, 0.0, Color::WHITE),
+                // Each page grows about its own centre inside its own slot,
+                // so a spread loses its margins at the spine too.
+                let big = Rect::new(
+                    r.x - r.w * (zoom - 1.0) / 2.0,
+                    r.y - r.h * (zoom - 1.0) / 2.0,
+                    r.w * zoom,
+                    r.h * zoom,
+                );
+                pcx.with_clip(r, |pcx| match p {
+                    Some(b) => pcx.image(big, b, 0.0, Color::WHITE),
                     None => pcx.fill(r, 0.0, Color::hex(0x202020)),
-                }
+                });
                 x += r.w;
             }
         });

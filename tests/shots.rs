@@ -145,15 +145,15 @@ fn menu_taps_stay_in_menu() {
     pump(&mut b, 2);
     assert_eq!(state(&mut b), (0, false, true), "menu opened");
 
-    tap(&mut b, 403.0, 1154.0); // Fit width
+    tap(&mut b, 432.0, 1106.0); // Fit width
     pump(&mut b, 2);
     assert_eq!(state(&mut b), (0, true, true), "fit changed, page kept");
 
-    tap(&mut b, 75.0, 1154.0); // the page count, not a button
+    tap(&mut b, 120.0, 1106.0); // the page count, not a button
     pump(&mut b, 2);
     assert_eq!(state(&mut b), (0, true, true), "background tap ignored");
 
-    tap(&mut b, 290.0, 1154.0); // Next
+    tap(&mut b, 322.0, 1106.0); // Next
     pump(&mut b, 2);
     assert_eq!(state(&mut b), (1, true, true), "next turns one page");
 
@@ -358,3 +358,78 @@ const BLANK_PDF: &[u8] = b"%PDF-1.4
 trailer << /Root 1 0 R >>
 %%EOF
 ";
+
+/// The crop bar zooms the pages to cut their margins: dragging its slider
+/// sets the zoom for the screen's shape only, and it is kept on disk.
+#[test]
+#[ignore]
+fn crop_zooms_and_is_remembered() {
+    // Its own zoom file: other tests change XDG_CONFIG_HOME as they run.
+    let file = std::env::temp_dir().join(format!("comics-crop-{}.txt", std::process::id()));
+    let _ = std::fs::remove_file(&file);
+    let app = comics::Comics::with_progress(
+        comics::shelf::Shelf::temporary(vec![flat_root()]),
+        comics::progress::Progress::load_from(file.with_extension("progress")),
+    );
+    app.ui.borrow_mut().load_zoom(file.clone());
+    let mut b = Bench::new(app, (1200.0, 800.0));
+    pump(&mut b, 10);
+    tap(&mut b, 180.0, 200.0);
+    pump(&mut b, 20);
+    save(&b.shot(1.0), "crop_before.png");
+    b.update(|a| {
+        let mut u = a.ui.borrow_mut();
+        u.menu = true;
+        u.crop = true;
+    });
+    pump(&mut b, 2);
+    save(&b.shot(1.0), "crop_bar.png");
+
+    // Drag the slider's thumb from its left end most of the way along.
+    let (x0, y) = slider_at();
+    b.event(Event::PointerDown { x: x0, y });
+    for i in 1..=10 {
+        b.event(Event::PointerMove {
+            x: x0 + i as f32 * 12.0,
+            y,
+        });
+        b.advance(Duration::from_millis(16));
+    }
+    b.event(Event::PointerUp { x: x0 + 120.0, y });
+    pump(&mut b, 20);
+    save(&b.shot(1.0), "crop_dragged.png");
+    let mut zoom = [0.0; 2];
+    b.update(|a| zoom = a.ui.borrow().zoom);
+    assert!(zoom[1] > 1.1, "landscape zoomed: {zoom:?}");
+    assert_eq!(zoom[0], 1.0, "portrait untouched");
+
+    b.update(|a| {
+        let mut u = a.ui.borrow_mut();
+        u.menu = false;
+        u.crop = false;
+    });
+    pump(&mut b, 20);
+    save(&b.shot(1.0), "crop_after.png");
+    // A spread: both pages lose their margins, at the spine too.
+    b.update(|a| a.ui.borrow_mut().page = 9);
+    pump(&mut b, 20);
+    save(&b.shot(1.0), "crop_spread.png");
+    b.update(|a| a.ui.borrow_mut().zoom[1] = 1.0);
+    pump(&mut b, 20);
+    save(&b.shot(1.0), "crop_spread_uncropped.png");
+
+    // A new start reads it back.
+    let mut again = comics::reader::Ui::default();
+    again.load_zoom(file.clone());
+    assert_eq!(again.zoom, zoom);
+    let _ = std::fs::remove_file(&file);
+    let _ = std::fs::remove_file(file.with_extension("progress"));
+}
+
+/// Where the crop slider's left end is on a 1200×800 screen;
+/// `COMICS_SHOTS_SLIDER` moves it.
+fn slider_at() -> (f32, f32) {
+    let s = std::env::var("COMICS_SHOTS_SLIDER").unwrap_or("437,686".into());
+    let (x, y) = s.split_once(',').unwrap();
+    (x.parse().unwrap(), y.parse().unwrap())
+}

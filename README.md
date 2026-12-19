@@ -56,6 +56,11 @@ pages, and in two-page mode a switch for which pages pair up (the cover
 alone, or paired with the next page). Entries that can't be used in the
 current orientation are hidden.
 
+**Crop** opens a second bar with a slider that zooms the pages in, up to
+150%, to cut away the white margins around them. Portrait and landscape
+each keep their own setting, remembered across starts. In a two-page spread
+each page is zoomed inside its own half, so the margins at the spine go too.
+
 In the library, tap a folder to open it and a cover to read it. The path at
 the top (`Comics › Mike Mignola › Abe Sapien`) takes you back up, and so does
 Escape. The folder tree is on the left in landscape and behind **☰** in
@@ -97,6 +102,7 @@ and reading progress.
 | `COMICS_TRACE=1` | Print each page render and how long it took. |
 | `~/.config/comics/folders.txt` | The folders from Settings, one per line. Before it exists, `~/Dokumente/comics`. |
 | `~/.config/comics/progress.txt` | The last page read in each book. |
+| `~/.config/comics/zoom.txt` | The crop zoom for portrait and for landscape. |
 | `~/.cache/comics/` | Cover thumbnails, and CBR files unpacked with `unrar`, or `bsdtar` without it (MuPDF reads no RAR). |
 
 ## Tests
