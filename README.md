@@ -14,7 +14,12 @@ it to landscape for two pages side by side.
 
 - Reads **PDF, EPUB, CBZ and CBR** from any number of folders and their
   subfolders, chosen in Settings.
-- A cover grid that fits its column count to the window.
+- **Collections are your folders.** Subfolders nest as deep as they go, and
+  each shows as a tile with four of its covers, its book count and how many
+  are read. A folder holding a single book shows as just the book, and
+  folders without comics are hidden.
+- A folder tree beside the grid in landscape, in a drawer in portrait. The
+  grid fits its column count to the window.
 - **Portrait and landscape.** When the desktop rotates the screen, the
   window just gets a new size. Landscape shows two pages side by side
   (optional).
@@ -45,11 +50,18 @@ pages, and in two-page mode a switch for which pages pair up (the cover
 alone, or paired with the next page). Entries that can't be used in the
 current orientation are hidden.
 
-In the library, tap a cover to open it. Tap the **✕** beside a progress bar,
-or the **✓** of a book you've finished, to mark the book unread again. The gear button opens **Settings**,
-where you add folders (type a path such as `~/Comics` and press Enter or
-**Add**) or remove them with the bin icon. The library rescans at once. The
-power button, or Escape, quits.
+In the library, tap a folder to open it and a cover to read it. The path at
+the top (`Comics › Mike Mignola › Abe Sapien`) takes you back up, and so does
+Escape. The folder tree is on the left in landscape and behind **☰** in
+portrait; the arrows beside folders show or hide their subfolders. To
+reorganize, move files in your file manager, then tap **refresh** (the
+circling arrows) to read the folders again.
+
+Tap the **✕** beside a progress bar, or the **✓** of a book you've finished,
+to mark the book unread again. The gear button opens **Settings**, where you
+add folders (type a path such as `~/Comics` and press Enter or **Add**) or
+remove them with the bin icon. With several folders, each is a collection at
+the top. The power button, or Escape at the top, quits.
 
 ## Build and run
 
@@ -99,8 +111,8 @@ folder through Settings.
 | File | |
 |---|---|
 | `src/render.rs` | The MuPDF worker thread: page counts, pages and covers, an LRU cache. |
-| `src/library.rs` | Folder scan, natural sort, the cover grid. |
-| `src/shelf.rs` | The chosen folders, saved to disk, and the books found in them. |
+| `src/library.rs` | The folder tree, natural sort, and the library screen: path, sidebar or drawer, folder and book tiles. |
+| `src/shelf.rs` | The chosen folders, saved to disk, and the tree of books read from them. |
 | `src/settings.rs` | The settings screen. |
 | `src/reader.rs` | The page view (drag, tap, long press) and the toolbar. |
 | `src/progress.rs` | Last page per book. |

@@ -30,6 +30,10 @@ pub struct Icons {
     pub remove: Shape,
     pub add_folder: Shape,
     pub read: Shape,
+    pub menu: Shape,
+    pub refresh: Shape,
+    pub folder: Shape,
+    pub expanded: Shape,
 }
 
 impl Icons {
@@ -49,6 +53,10 @@ impl Icons {
             remove: load!("trash-2"),
             add_folder: load!("folder-plus"),
             read: load!("circle-check"),
+            menu: load!("menu"),
+            refresh: load!("refresh-cw"),
+            folder: load!("folder"),
+            expanded: load!("chevron-down"),
         }
     }
 }

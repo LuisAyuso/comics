@@ -31,6 +31,7 @@ pub struct Comics {
     renderer: Renderer,
     progress: Progress,
     icons: Rc<Icons>,
+    nav: library::Nav,
     /// Reader page and settings, kept across rebuilds and books.
     pub ui: SharedUi,
 }
@@ -52,8 +53,13 @@ impl Comics {
             renderer: Renderer::start(),
             progress,
             icons: Rc::new(Icons::load()),
+            nav: library::Nav::default(),
             ui: SharedUi::default(),
         }
+    }
+
+    pub fn nav(&self) -> &library::Nav {
+        &self.nav
     }
 
     pub fn shelf(&self) -> &Shelf {
@@ -68,7 +74,7 @@ impl App for Comics {
             self.renderer.clone(),
             self.progress.clone(),
         );
-        let (icons, ui) = (self.icons.clone(), self.ui.clone());
+        let (icons, ui, nav) = (self.icons.clone(), self.ui.clone(), self.nav.clone());
         stateful(move |screen: &Screen, h| -> Element {
             let to_library: Rc<dyn Fn(&mut EventCx)> =
                 Rc::new(move |cx| cx.update(h, |s: &mut Screen| *s = Screen::Library));
@@ -80,6 +86,7 @@ impl App for Comics {
                         r.clone(),
                         progress.clone(),
                         icons.clone(),
+                        nav.clone(),
                         move |cx, i| {
                             let mut u = ui.borrow_mut();
                             u.page = progress2.page(&shelf2.books()[i].path);

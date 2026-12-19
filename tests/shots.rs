@@ -32,6 +32,14 @@ fn save(p: &Pixels, name: &str) {
         .unwrap();
 }
 
+/// A folder of books without subfolders, so the library opens on a grid of
+/// books as these tests expect; `COMICS_SHOTS_ROOT` picks another.
+fn flat_root() -> std::path::PathBuf {
+    std::env::var_os("COMICS_SHOTS_ROOT")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| comics::library::default_root().join("hellboy"))
+}
+
 fn tap(b: &mut Bench<comics::Comics>, x: f32, y: f32) {
     b.event(Event::PointerDown { x, y });
     b.event(Event::PointerUp { x, y });
@@ -51,9 +59,7 @@ fn shots() {
             Some((x.parse().ok()?, y.parse().ok()?))
         })
         .unwrap_or((180.0, 200.0));
-    let root = std::env::var_os("COMICS_SHOTS_ROOT")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(comics::library::default_root);
+    let root = flat_root();
 
     for (name, size) in [
         ("portrait", (800.0, 1200.0)),
@@ -112,7 +118,7 @@ fn menu_taps_stay_in_menu() {
     let config = std::env::temp_dir().join(format!("comics-menu-{}", std::process::id()));
     // SAFETY: set before any other thread starts.
     unsafe { std::env::set_var("XDG_CONFIG_HOME", &config) };
-    let root = comics::library::default_root();
+    let root = flat_root();
     let mut b = Bench::new(
         comics::Comics::new(comics::shelf::Shelf::temporary(vec![root.clone()])),
         (800.0, 1200.0),
@@ -199,13 +205,14 @@ fn settings_adds_folder() {
 fn reset_progress_from_library() {
     let config = std::env::temp_dir().join(format!("comics-reset-{}", std::process::id()));
     std::fs::create_dir_all(config.join("comics")).unwrap();
-    let root = std::env::var_os("COMICS_SHOTS_ROOT")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(comics::library::default_root);
+    let root = flat_root();
     let shelf = comics::shelf::Shelf::temporary(vec![root]);
     let (read, half) = {
-        let books = shelf.books();
-        (books[0].path.clone(), books[1].path.clone())
+        let (top, books) = (shelf.top(), shelf.books());
+        (
+            books[top.books[0]].path.clone(),
+            books[top.books[1]].path.clone(),
+        )
     };
     let file = config.join("comics/progress.txt");
     std::fs::write(
@@ -245,4 +252,71 @@ fn reset_progress_from_library() {
         "read book reset"
     );
     let _ = std::fs::remove_dir_all(config);
+}
+
+/// Folder tiles open folders, Escape goes back up, and the sidebar (in
+/// landscape) or the drawer (in portrait) jumps between them.
+#[test]
+#[ignore]
+fn folders_navigate() {
+    let root = comics::library::default_root();
+    let shelf = comics::shelf::Shelf::temporary(vec![root.clone()]);
+    let first = shelf.top().folders[0].path.clone();
+    let mut b = Bench::new(comics::Comics::new(shelf), (1200.0, 800.0));
+    let at = |b: &mut Bench<comics::Comics>| {
+        let mut out = None;
+        b.update(|a| out = Some(a.nav().at()));
+        out.unwrap()
+    };
+    pump(&mut b, 10);
+    tap(&mut b, 430.0, 200.0); // the first folder's covers
+    pump(&mut b, 6);
+    assert_eq!(at(&mut b), first, "folder tile opens it");
+    save(&b.shot(1.0), "folder_landscape.png");
+    b.event(Event::Back);
+    pump(&mut b, 1);
+    assert_eq!(at(&mut b), root, "Escape goes up");
+    tap(&mut b, 140.0, 287.0); // "Mike Mignola" in the sidebar
+    pump(&mut b, 6);
+    assert_eq!(at(&mut b), root.join("Mike Mignola"));
+    save(&b.shot(1.0), "folder_sidebar.png");
+
+    b.resize((800.0, 1200.0));
+    pump(&mut b, 2);
+    tap(&mut b, 34.0, 30.0); // ☰
+    b.advance(Duration::from_millis(600)); // slides in
+    pump(&mut b, 2);
+    save(&b.shot(1.0), "folder_drawer.png");
+    tap(&mut b, 140.0, 51.0); // "All comics"
+    pump(&mut b, 4);
+    assert_eq!(at(&mut b), root, "drawer row opens it");
+    save(&b.shot(1.0), "folder_drawer_closed.png");
+}
+
+/// Refresh picks up files added since the library was read.
+#[test]
+#[ignore]
+fn refresh_finds_new_books() {
+    let dir = std::env::temp_dir().join(format!("comics-refresh-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("series")).unwrap();
+    let src = flat_root().join("bprd_1948.pdf");
+    for f in ["series/a.pdf", "series/b.pdf"] {
+        std::fs::copy(&src, dir.join(f)).unwrap();
+    }
+    let shelf = comics::shelf::Shelf::temporary(vec![dir.clone()]);
+    let mut b = Bench::new(comics::Comics::new(shelf), (1200.0, 800.0));
+    pump(&mut b, 2);
+    let count = |b: &mut Bench<comics::Comics>| {
+        let mut n = 0;
+        b.update(|a| n = a.shelf().top().count);
+        n
+    };
+    assert_eq!(count(&mut b), 2);
+    std::fs::copy(&src, dir.join("series/c.pdf")).unwrap();
+    assert_eq!(count(&mut b), 2, "not before refresh");
+    tap(&mut b, 1070.0, 30.0); // refresh
+    pump(&mut b, 2);
+    assert_eq!(count(&mut b), 3);
+    let _ = std::fs::remove_dir_all(dir);
 }

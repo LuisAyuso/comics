@@ -5,12 +5,15 @@ use std::cell::{Ref, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use crate::library::{Book, config_dir, default_root, home, scan};
+use crate::library::{Book, Folder, build, config_dir, default_root, home};
 
 #[derive(Clone)]
 pub struct Shelf {
     folders: Rc<RefCell<Vec<PathBuf>>>,
     books: Rc<RefCell<Vec<Book>>>,
+    /// The chosen folders as one tree: the only one itself, or all of them
+    /// under an unnamed top.
+    top: Rc<RefCell<Folder>>,
     /// False for folders given on the command line: changes last only for
     /// this run.
     persist: bool,
@@ -57,6 +60,7 @@ impl Shelf {
         let shelf = Shelf {
             folders: Rc::new(RefCell::new(folders)),
             books: Rc::default(),
+            top: Rc::new(RefCell::new(empty())),
             persist,
         };
         shelf.rescan();
@@ -75,15 +79,35 @@ impl Shelf {
         self.persist
     }
 
+    pub fn top(&self) -> Ref<'_, Folder> {
+        self.top.borrow()
+    }
+
+    /// Reads the folders again, e.g. after files were added or moved.
     pub fn rescan(&self) {
-        let mut books: Vec<Book> = self.folders().iter().flat_map(|f| scan(f)).collect();
-        books.sort_by(|a, b| {
-            crate::library::natural_cmp(&a.title.to_lowercase(), &b.title.to_lowercase())
-        });
-        // Folders inside other folders would list their comics twice.
+        let mut books = Vec::new();
         let mut seen = std::collections::HashSet::new();
-        books.retain(|b| seen.insert(b.path.clone()));
+        let mut roots: Vec<Folder> = self
+            .folders()
+            .iter()
+            .filter_map(|f| build(f, &mut books, &mut seen))
+            .collect();
+        let top = match roots.len() {
+            1 => roots.pop().unwrap(),
+            _ => {
+                let mut top = empty();
+                for f in roots {
+                    top.count += f.count;
+                    match f.count {
+                        1 => top.books.extend(f.books),
+                        _ => top.folders.push(f),
+                    }
+                }
+                top
+            }
+        };
         *self.books.borrow_mut() = books;
+        *self.top.borrow_mut() = top;
     }
 
     /// Adds a folder typed by the user; the message says why not.
@@ -127,6 +151,16 @@ impl Shelf {
         if let Err(e) = std::fs::write(file(), text) {
             eprintln!("can't save folders: {e}");
         }
+    }
+}
+
+fn empty() -> Folder {
+    Folder {
+        path: PathBuf::new(),
+        name: String::new(),
+        folders: Vec::new(),
+        books: Vec::new(),
+        count: 0,
     }
 }
 
