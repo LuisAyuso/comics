@@ -97,14 +97,19 @@ and reading progress.
 
 ```sh
 cargo test                                  # unit tests, as CI runs them
-cargo test --release -- --ignored           # screenshots in target/shots/; needs a GPU and comics
-COMICS_SHOTS_ROOT=~/Comics COMICS_SHOTS_TILE=600,530 cargo test --release -- --ignored
+cargo test --release -- --ignored           # needs a GPU and ~/Dokumente/comics
+COMICS_SHOTS_ROOT=~/Comics/flat cargo test --release -- --ignored
+SEED=7 cargo test --release --test fuzz -- --ignored   # replay one random run
 ```
 
 The ignored tests drive the real app without a window through dfui's
-`Bench`. They tap through the library and the reader in portrait and
-landscape, check that taps on the toolbar never reach the page, and add a
-folder through Settings.
+`Bench`, saving screenshots to `target/shots/`. They open books in a folder
+without subfolders (`COMICS_SHOTS_ROOT`, by default `hellboy` in the comics
+folder) in portrait and landscape, check that taps on the toolbar never
+reach the page, browse folders through tiles, Escape, the sidebar and the
+drawer, refresh, reset progress, and add a folder through Settings.
+`tests/fuzz.rs` taps, long-presses, rotates and presses Escape at random,
+to catch panics no scripted test thought of.
 
 ## Layout
 
