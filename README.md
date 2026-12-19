@@ -20,7 +20,9 @@ it to landscape for two pages side by side.
   folders without comics are hidden.
 - A folder tree beside the grid in landscape, in a drawer in portrait. The
   grid fits its column count to the window.
-- **Covers only**, no titles under them. An EPUB shows the cover image its
+- **Covers only**, with no box or title. While you read a book, a bar
+  floats along its cover's bottom edge, with ✕ to mark it unread; a read
+  book shows a ✓ there instead. An EPUB shows the cover image its
   metadata names, since its first page is often blank. A book with no
   usable cover (it fails to render, or comes out blank) shows its title on
   white instead.
@@ -74,7 +76,7 @@ MuPDF from source, so the first build takes a few minutes.
 
 ```sh
 # Arch Linux
-sudo pacman -S clang libarchive   # libarchive provides bsdtar, for CBR files
+sudo pacman -S clang libarchive unrar   # unrar, or bsdtar from libarchive, for CBR files
 cargo run --release                     # the folders chosen in Settings
 cargo run --release -- ~/Comics ~/Manga  # these folders, for this run only
 ```
@@ -95,7 +97,7 @@ and reading progress.
 | `COMICS_TRACE=1` | Print each page render and how long it took. |
 | `~/.config/comics/folders.txt` | The folders from Settings, one per line. Before it exists, `~/Dokumente/comics`. |
 | `~/.config/comics/progress.txt` | The last page read in each book. |
-| `~/.cache/comics/` | Cover thumbnails, and CBR files unpacked with `bsdtar` (MuPDF reads no RAR). |
+| `~/.cache/comics/` | Cover thumbnails, and CBR files unpacked with `unrar`, or `bsdtar` without it (MuPDF reads no RAR). |
 
 ## Tests
 

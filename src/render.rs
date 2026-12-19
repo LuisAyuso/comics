@@ -525,19 +525,31 @@ fn unpack_cbr(path: &Path) -> Result<Vec<PathBuf>, String> {
     let dir = cache_dir()
         .join("cbr")
         .join(format!("{:016x}", file_hash(path)));
-    let done = dir.join(".done");
+    // Renamed when unpacking improves, so books unpacked badly before (old
+    // RARs came out as garbage) unpack again.
+    let done = dir.join(".done-unrar");
     if !done.exists() {
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        let status = std::process::Command::new("bsdtar")
-            .arg("-xf")
-            .arg(path)
-            .arg("-C")
-            .arg(&dir)
-            .status()
-            .map_err(|e| format!("bsdtar: {e}"))?;
-        if !status.success() {
-            return Err(format!("bsdtar failed: {status}"));
+        // unrar reads RAR files that libarchive gets wrong (old ones come
+        // out as garbage); bsdtar takes the rest, such as a ZIP named .cbr.
+        let mut images = Vec::new();
+        let mut errors = Vec::new();
+        for tool in [unrar as fn(&Path, &Path) -> Result<(), String>, bsdtar] {
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            // A damaged end still leaves the images before it, so a failure
+            // only counts when nothing came out.
+            if let Err(e) = tool(path, &dir) {
+                errors.push(e);
+            }
+            // Some archives store their images unreadable by their owner.
+            readable(&dir);
+            collect_images(&dir, &mut images);
+            if !images.is_empty() {
+                break;
+            }
+        }
+        if images.is_empty() {
+            return Err(format!("no images in archive ({})", errors.join("; ")));
         }
         let _ = std::fs::write(&done, b"");
     }
@@ -550,6 +562,57 @@ fn unpack_cbr(path: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(images)
 }
 
+fn unrar(path: &Path, dir: &Path) -> Result<(), String> {
+    let status = std::process::Command::new("unrar")
+        .args(["x", "-inul", "-o+", "-y"])
+        .arg(path)
+        .arg(format!("{}/", dir.display()))
+        .stdin(std::process::Stdio::null())
+        .status()
+        .map_err(|e| format!("unrar: {e}"))?;
+    status
+        .success()
+        .then_some(())
+        .ok_or(format!("unrar: {status}"))
+}
+
+fn bsdtar(path: &Path, dir: &Path) -> Result<(), String> {
+    // Only the images: some archives also hold their folder as a file,
+    // which stops the folder from being created.
+    let mut cmd = std::process::Command::new("bsdtar");
+    cmd.arg("-xf").arg(path).arg("-C").arg(dir);
+    for x in IMAGE_EXTS {
+        for x in [x.to_string(), x.to_uppercase()] {
+            cmd.arg("--include").arg(format!("*.{x}"));
+        }
+    }
+    let status = cmd
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map_err(|e| format!("bsdtar: {e}"))?;
+    status
+        .success()
+        .then_some(())
+        .ok_or(format!("bsdtar: {status}"))
+}
+
+const IMAGE_EXTS: [&str; 8] = ["jpg", "jpeg", "png", "gif", "webp", "bmp", "tif", "tiff"];
+
+fn readable(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in rd.flatten() {
+        let p = e.path();
+        let mode = if p.is_dir() { 0o755 } else { 0o644 };
+        let _ = std::fs::set_permissions(&p, std::fs::Permissions::from_mode(mode));
+        if p.is_dir() {
+            readable(&p);
+        }
+    }
+}
+
 fn collect_images(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return;
@@ -558,10 +621,7 @@ fn collect_images(dir: &Path, out: &mut Vec<PathBuf>) {
         let p = e.path();
         if p.is_dir() {
             collect_images(&p, out);
-        } else if ["jpg", "jpeg", "png", "gif", "webp", "bmp", "tif", "tiff"]
-            .iter()
-            .any(|x| has_ext(&p, x))
-        {
+        } else if IMAGE_EXTS.iter().any(|x| has_ext(&p, x)) {
             out.push(p);
         }
     }
@@ -582,6 +642,94 @@ mod tests {
         assert_eq!(cover_href("<item id='x' href='a.xhtml'/>"), None);
         assert_eq!(resolve("OEBPS", "../Images/a.jpg"), "Images/a.jpg");
         assert_eq!(resolve("", "OEBPS/a.jpg"), "OEBPS/a.jpg");
+    }
+
+    /// A stored ZIP of `(name, unix mode, data)` entries; bsdtar reads it
+    /// whatever the extension.
+    fn zip(entries: &[(&str, u32, &[u8])]) -> Vec<u8> {
+        fn crc32(data: &[u8]) -> u32 {
+            let mut c = !0u32;
+            for &b in data {
+                c ^= b as u32;
+                for _ in 0..8 {
+                    c = if c & 1 != 0 {
+                        (c >> 1) ^ 0xedb8_8320
+                    } else {
+                        c >> 1
+                    };
+                }
+            }
+            !c
+        }
+        let (mut out, mut central) = (Vec::new(), Vec::new());
+        for &(name, mode, data) in entries {
+            let (offset, crc, len) = (out.len() as u32, crc32(data), data.len() as u32);
+            let common = |v: &mut Vec<u8>| {
+                v.extend_from_slice(&[20, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+                v.extend_from_slice(&crc.to_le_bytes());
+                v.extend_from_slice(&len.to_le_bytes());
+                v.extend_from_slice(&len.to_le_bytes());
+                v.extend_from_slice(&(name.len() as u16).to_le_bytes());
+                v.extend_from_slice(&[0, 0]);
+            };
+            out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+            common(&mut out);
+            out.extend_from_slice(name.as_bytes());
+            out.extend_from_slice(data);
+            central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+            central.extend_from_slice(&[20, 3]); // made by Unix, for the mode
+            common(&mut central);
+            central.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
+            central.extend_from_slice(&((0o100000 | mode) << 16).to_le_bytes());
+            central.extend_from_slice(&offset.to_le_bytes());
+            central.extend_from_slice(name.as_bytes());
+        }
+        let (at, n) = (out.len() as u32, entries.len() as u16);
+        let size = central.len() as u32;
+        out.extend_from_slice(&central);
+        out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+        out.extend_from_slice(&[0, 0, 0, 0]);
+        out.extend_from_slice(&n.to_le_bytes());
+        out.extend_from_slice(&n.to_le_bytes());
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&at.to_le_bytes());
+        out.extend_from_slice(&[0, 0]);
+        out
+    }
+
+    #[test]
+    fn unpacks_archives_that_hold_their_folder_as_a_file() {
+        if std::process::Command::new("bsdtar")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            eprintln!("no bsdtar, skipped");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("comics-cbr-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // SAFETY: only this test reads the cache directory.
+        unsafe { std::env::set_var("XDG_CACHE_HOME", dir.join("cache")) };
+        let book = dir.join("book.cbr");
+        // As in a real CBR: the folder as an empty file, then its images,
+        // which the owner can't read.
+        let archive = zip(&[
+            ("Issue 01", 0o644, b""),
+            ("Issue 01/p01.jpg", 0o040, b"x"),
+            ("Issue 01/p02.jpg", 0o040, b"y"),
+            ("Issue 01/notes.txt", 0o644, b"z"),
+        ]);
+        std::fs::write(&book, archive).unwrap();
+        let pages = unpack_cbr(&book).unwrap();
+        let names: Vec<String> = pages
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into())
+            .collect();
+        assert_eq!(names, ["p01.jpg", "p02.jpg"]);
+        assert_eq!(std::fs::read(&pages[1]).unwrap(), b"y", "readable");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

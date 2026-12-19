@@ -232,7 +232,7 @@ fn reset_progress_from_library() {
         let (x, y) = s.split_once(',').unwrap();
         (x.parse().unwrap(), y.parse().unwrap())
     };
-    let (x, y) = pos("COMICS_SHOTS_CROSS", "465,360");
+    let (x, y) = pos("COMICS_SHOTS_CROSS", "453,315");
     tap(&mut b, x, y);
     pump(&mut b, 2);
     let saved = std::fs::read_to_string(&file).unwrap();
@@ -242,7 +242,7 @@ fn reset_progress_from_library() {
     );
     assert!(saved.contains(read.to_str().unwrap()), "read book kept");
 
-    let (x, y) = pos("COMICS_SHOTS_TICK", "259,360");
+    let (x, y) = pos("COMICS_SHOTS_TICK", "247,315");
     tap(&mut b, x, y);
     pump(&mut b, 2);
     save(&b.shot(1.0), "library_reset.png");

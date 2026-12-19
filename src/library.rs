@@ -4,10 +4,10 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use dfui::taffy::{AlignItems, JustifyContent, Position, Style};
+use dfui::taffy::{AlignItems, JustifyContent, LengthPercentageAuto, Position, Style};
 use dfui::widgets::{
-    Overlays, Shown, Styled, button, column, container, drawer, icon_button, on_back, overlays,
-    progress, row, scroll, spacer, text, watch,
+    Overlays, Shown, Styled, block_pointer, button, column, container, drawer, icon_button,
+    on_back, overlays, progress, row, scroll, spacer, text, watch,
 };
 use dfui::{Color, Element, EventCx, Handle, Notifier, PaintCx, Role, Widget};
 
@@ -23,6 +23,8 @@ const COVER_H: f32 = 250.0;
 const STATUS_H: f32 = 40.0;
 const READ: Color = Color::hex(0x5cb85c);
 const SIDEBAR: f32 = 280.0;
+/// The progress pill floating over a cover's bottom edge.
+const PILL_H: f32 = 30.0;
 
 pub struct Book {
     pub path: PathBuf,
@@ -699,6 +701,9 @@ impl Widget for Probe {
     }
 }
 
+/// A book: its cover alone, no box around it. Progress floats in a pill
+/// along the cover's bottom edge: the bar and a ✕ while reading, a ✓ once
+/// read; either button marks the book unread.
 fn tile(
     b: &Book,
     r: &Renderer,
@@ -707,39 +712,33 @@ fn tile(
     i: usize,
     open: impl Fn(&mut EventCx, usize) + 'static,
 ) -> Element {
-    let cover: Element = match r.cover(&b.path) {
+    let (w, face): (f32, Element) = match r.cover(&b.path) {
         Some(Some(bmp)) => {
             let w = (COVER_H * bmp.width() as f32 / bmp.height().max(1) as f32).min(TILE);
-            dfui::widgets::image(bmp).width(w).radius(6.0).into()
+            (w, dfui::widgets::image(bmp).width(w).radius(6.0).into())
         }
         // No cover, or a blank one: the title is all there is to go by.
-        Some(None) => title_card(&b.title, TILE * 0.7, COVER_H, 17.0, 10),
-        None => container(text("…").size(28.0))
-            .width(TILE * 0.7)
-            .height(COVER_H)
-            .radius(6.0)
-            .bg(Role::Selected)
-            .align(AlignItems::CENTER)
-            .justify(JustifyContent::CENTER)
-            .into(),
+        Some(None) => (
+            TILE * 0.7,
+            title_card(&b.title, TILE * 0.7, COVER_H, 17.0, 10),
+        ),
+        None => (
+            TILE * 0.7,
+            container(text("…").size(28.0))
+                .width(TILE * 0.7)
+                .height(COVER_H)
+                .radius(6.0)
+                .bg(Role::Selected)
+                .align(AlignItems::CENTER)
+                .justify(JustifyContent::CENTER)
+                .into(),
+        ),
     };
-    let book = button(
-        container(cover)
-            .width(TILE)
-            .height(COVER_H)
-            .align(AlignItems::CENTER)
-            .justify(JustifyContent::CENTER),
-    )
-    .color(Role::Surface)
-    .padding(0.0)
-    .flat()
-    .on_click(move |cx| open(cx, i));
 
-    // Outside the cover's button, so resetting doesn't also open the book.
     let reset = |shape: &dfui::Shape, color: Color| -> Element {
         let (p, path, n) = (progress.clone(), b.path.clone(), r.notifier.clone());
         icon_button(shape)
-            .size(20.0)
+            .size(18.0)
             .color(color)
             .on_click(move |_| {
                 p.reset(&path);
@@ -747,33 +746,63 @@ fn tile(
             })
             .into()
     };
-    let status: Element = match progress.status(&b.path) {
-        Status::Unread => spacer().into(),
-        Status::Reading(frac) => row([
-            container(progress_bar(frac))
-                .grow(1.0)
-                .shrink(1.0)
-                .min_width(0.0)
+    let pill: Option<Element> = match progress.status(&b.path) {
+        Status::Unread => None,
+        Status::Reading(frac) => Some(
+            row([
+                container(progress_bar(frac))
+                    .grow(1.0)
+                    .shrink(1.0)
+                    .min_width(0.0)
+                    .padding_left(6.0)
+                    .into(),
+                reset(&icons.close, Color::hex(0xe8e8ec)),
+            ])
+            .gap(2.0)
+            .fill_width()
+            .align(AlignItems::CENTER)
+            .into(),
+        ),
+        Status::Read => Some(
+            row([spacer().grow(1.0).into(), reset(&icons.read, READ)])
+                .fill_width()
+                .align(AlignItems::CENTER)
                 .into(),
-            reset(&icons.close, Color::hex(0x9a9aa4)),
-        ])
-        .gap(4.0)
-        .align(AlignItems::CENTER)
-        .into(),
-        Status::Read => row([
-            text("Read").size(14.0).color(Role::Muted).into(),
-            spacer().grow(1.0).into(),
-            reset(&icons.read, READ),
-        ])
-        .align(AlignItems::CENTER)
-        .into(),
+        ),
     };
-    column([book.into(), container(status).height(STATUS_H).into()])
-        .gap(4.0)
-        .padding_xy(10.0, 10.0)
+    let book = button(face)
+        .color(Color::TRANSPARENT)
+        .padding(0.0)
+        .flat()
+        .on_click(move |cx| open(cx, i));
+    let mut layers: Vec<Element> = vec![book.into()];
+    if let Some(pill) = pill {
+        // Pulled up over the cover's bottom edge by a negative margin: an
+        // absolute box inside the wrapping grid lands in the wrong place.
+        let mut pill = block_pointer(
+            container(pill)
+                .bg(Color::BLACK.alpha(0.62))
+                .radius(10.0)
+                .padding(2.0)
+                .height(PILL_H)
+                .justify(JustifyContent::CENTER),
+        );
+        let st = pill.style_mut();
+        st.margin = dfui::taffy::Rect {
+            left: LengthPercentageAuto::length(6.0),
+            right: LengthPercentageAuto::length(6.0),
+            top: LengthPercentageAuto::length(-(PILL_H + 6.0)),
+            bottom: LengthPercentageAuto::length(6.0),
+        };
+        layers.push(pill.into());
+    }
+    // Stops taps on the pill's buttons from also opening the book.
+    let book = column(layers).width(w);
+    // As wide as a folder tile, with its cover at the same height.
+    container(book)
         .width(TILE + 20.0)
-        .bg(Role::Surface)
-        .radius(8.0)
+        .padding_xy(0.0, 10.0)
+        .align(AlignItems::CENTER)
         .into()
 }
 
