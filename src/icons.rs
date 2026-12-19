@@ -29,6 +29,7 @@ pub struct Icons {
     pub settings: Shape,
     pub remove: Shape,
     pub add_folder: Shape,
+    pub read: Shape,
 }
 
 impl Icons {
@@ -47,6 +48,7 @@ impl Icons {
             settings: load!("settings"),
             remove: load!("trash-2"),
             add_folder: load!("folder-plus"),
+            read: load!("circle-check"),
         }
     }
 }

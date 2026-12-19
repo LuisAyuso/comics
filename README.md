@@ -20,8 +20,8 @@ it to landscape for two pages side by side.
   (optional).
 - Fit to height or to width. Drag to move around a page bigger than the
   screen.
-- Remembers the last page of every book, with a progress bar under each
-  cover.
+- Remembers the last page of every book. A book you've started shows a
+  progress bar under its cover, and one read to the end shows a green tick.
 - Pages render on a background thread: the pages on screen first, then the
   next three pages and the previous spread, so turns are usually instant.
   Covers are cached on disk, so the grid shows at once on the next start.
@@ -45,7 +45,8 @@ pages, and in two-page mode a switch for which pages pair up (the cover
 alone, or paired with the next page). Entries that can't be used in the
 current orientation are hidden.
 
-In the library, tap a cover to open it. The gear button opens **Settings**,
+In the library, tap a cover to open it. Tap the **✕** beside a progress bar,
+or the **✓** of a book you've finished, to mark the book unread again. The gear button opens **Settings**,
 where you add folders (type a path such as `~/Comics` and press Enter or
 **Add**) or remove them with the bin icon. The library rescans at once. The
 power button, or Escape, quits.

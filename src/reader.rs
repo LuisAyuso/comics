@@ -133,7 +133,10 @@ impl Ctx {
 
     fn go(&self, page: u32) {
         let page = page.min(self.count - 1);
-        self.progress.set(&self.path, page, self.count);
+        // The last page on screen, so the final spread counts as read.
+        let s = self.start(page);
+        let seen = (s + self.shown(s) - 1).max(page);
+        self.progress.set(&self.path, seen, self.count);
         self.set(|u| u.page = page);
     }
 }

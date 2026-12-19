@@ -37,6 +37,11 @@ pub struct Comics {
 
 impl Comics {
     pub fn new(shelf: Shelf) -> Self {
+        Self::with_progress(shelf, Progress::load())
+    }
+
+    /// With reading progress from somewhere else than the config directory.
+    pub fn with_progress(shelf: Shelf, progress: Progress) -> Self {
         eprintln!(
             "{} comics in {} folders",
             shelf.books().len(),
@@ -45,7 +50,7 @@ impl Comics {
         Comics {
             shelf,
             renderer: Renderer::start(),
-            progress: Progress::load(),
+            progress,
             icons: Rc::new(Icons::load()),
             ui: SharedUi::default(),
         }

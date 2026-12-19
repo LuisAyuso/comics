@@ -190,3 +190,57 @@ fn settings_adds_folder() {
     assert_eq!(folders, 2, "folder added");
     let _ = std::fs::remove_dir_all(tmp);
 }
+
+/// Tiles show a read mark or a progress bar, and their buttons reset them.
+#[test]
+#[ignore]
+fn reset_progress_from_library() {
+    let config = std::env::temp_dir().join(format!("comics-reset-{}", std::process::id()));
+    std::fs::create_dir_all(config.join("comics")).unwrap();
+    let root = std::env::var_os("COMICS_SHOTS_ROOT")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(comics::library::default_root);
+    let shelf = comics::shelf::Shelf::temporary(vec![root]);
+    let (read, half) = {
+        let books = shelf.books();
+        (books[0].path.clone(), books[1].path.clone())
+    };
+    let file = config.join("comics/progress.txt");
+    std::fs::write(
+        &file,
+        format!("9\t10\t{}\n4\t10\t{}\n", read.display(), half.display()),
+    )
+    .unwrap();
+
+    let progress = comics::progress::Progress::load_from(file.clone());
+    let app = comics::Comics::with_progress(shelf, progress);
+    let mut b = Bench::new(app, (800.0, 1200.0));
+    pump(&mut b, 10);
+    save(&b.shot(1.0), "library_progress.png");
+
+    let pos = |var: &str, default: &str| -> (f32, f32) {
+        let s = std::env::var(var).unwrap_or(default.into());
+        let (x, y) = s.split_once(',').unwrap();
+        (x.parse().unwrap(), y.parse().unwrap())
+    };
+    let (x, y) = pos("COMICS_SHOTS_CROSS", "465,400");
+    tap(&mut b, x, y);
+    pump(&mut b, 2);
+    let saved = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        !saved.contains(half.to_str().unwrap()),
+        "half-read book reset"
+    );
+    assert!(saved.contains(read.to_str().unwrap()), "read book kept");
+
+    let (x, y) = pos("COMICS_SHOTS_TICK", "259,382");
+    tap(&mut b, x, y);
+    pump(&mut b, 2);
+    save(&b.shot(1.0), "library_reset.png");
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "",
+        "read book reset"
+    );
+    let _ = std::fs::remove_dir_all(config);
+}

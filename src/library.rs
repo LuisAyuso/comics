@@ -10,13 +10,16 @@ use dfui::widgets::{
 use dfui::{Color, Element, EventCx, Role};
 
 use crate::icons::Icons;
-use crate::progress::Progress;
+use crate::progress::{Progress, Status};
 use crate::render::{Renderer, has_ext};
 use crate::shelf::Shelf;
 
 const EXTS: [&str; 4] = ["pdf", "epub", "cbz", "cbr"];
 const TILE: f32 = 170.0;
 const COVER_H: f32 = 250.0;
+/// The row under the title: the progress bar or the read mark, with its button.
+const STATUS_H: f32 = 40.0;
+const READ: Color = Color::hex(0x5cb85c);
 
 pub struct Book {
     pub path: PathBuf,
@@ -151,12 +154,13 @@ pub fn view(
         .justify(JustifyContent::CENTER)
         .into()
     } else {
+        let icons2 = icons.clone();
         let grid = watch(&notifier, move || {
             let books = shelf.books();
             let tiles: Vec<Element> = books
                 .iter()
                 .enumerate()
-                .map(|(i, b)| tile(b, &r, &progress, i, open.clone()))
+                .map(|(i, b)| tile(b, &r, &progress, &icons2, i, open.clone()))
                 .collect();
             row(tiles)
                 .wrap()
@@ -194,6 +198,7 @@ fn tile(
     b: &Book,
     r: &Renderer,
     progress: &Progress,
+    icons: &Icons,
     i: usize,
     open: impl Fn(&mut EventCx, usize) + 'static,
 ) -> Element {
@@ -211,35 +216,74 @@ fn tile(
             .justify(JustifyContent::CENTER)
             .into(),
     };
-    let mut parts = vec![
-        container(cover)
-            .width(TILE)
-            .height(COVER_H)
-            .align(AlignItems::CENTER)
-            .justify(JustifyContent::CENTER)
-            .into(),
-        text(&b.title)
-            .size(14.0)
-            .color(Role::Ink)
-            .max_lines(2)
-            .width(TILE)
-            .into(),
-    ];
-    if let Some(frac) = progress.fraction(&b.path) {
-        parts.push(progress_bar(frac));
-    }
-    button(column(parts).gap(6.0))
-        .color(Role::Surface)
-        .padding(10.0)
-        .flat()
-        .on_click(move |cx| open(cx, i))
+    let book = button(
+        column([
+            container(cover)
+                .width(TILE)
+                .height(COVER_H)
+                .align(AlignItems::CENTER)
+                .justify(JustifyContent::CENTER)
+                .into(),
+            text(&b.title)
+                .size(14.0)
+                .color(Role::Ink)
+                .max_lines(2)
+                .width(TILE)
+                .into(),
+        ])
+        .gap(6.0),
+    )
+    .color(Role::Surface)
+    .padding(0.0)
+    .flat()
+    .on_click(move |cx| open(cx, i));
+
+    // Outside the cover's button, so resetting doesn't also open the book.
+    let reset = |shape: &dfui::Shape, color: Color| -> Element {
+        let (p, path, n) = (progress.clone(), b.path.clone(), r.notifier.clone());
+        icon_button(shape)
+            .size(20.0)
+            .color(color)
+            .on_click(move |_| {
+                p.reset(&path);
+                n.notify();
+            })
+            .into()
+    };
+    let status: Element = match progress.status(&b.path) {
+        Status::Unread => spacer().into(),
+        Status::Reading(frac) => row([
+            container(progress_bar(frac))
+                .grow(1.0)
+                .shrink(1.0)
+                .min_width(0.0)
+                .into(),
+            reset(&icons.close, Color::hex(0x9a9aa4)),
+        ])
+        .gap(4.0)
+        .align(AlignItems::CENTER)
+        .into(),
+        Status::Read => row([
+            text("Read").size(14.0).color(Role::Muted).into(),
+            spacer().grow(1.0).into(),
+            reset(&icons.read, READ),
+        ])
+        .align(AlignItems::CENTER)
+        .into(),
+    };
+    column([book.into(), container(status).height(STATUS_H).into()])
+        .gap(4.0)
+        .padding_xy(10.0, 10.0)
+        .width(TILE + 20.0)
+        .bg(Role::Surface)
+        .radius(8.0)
         .into()
 }
 
 fn progress_bar(frac: f32) -> Element {
     progress(frac)
         .accent(Color::hex(0xe0a030))
-        .width(TILE)
+        .fill_width()
         .into()
 }
 
