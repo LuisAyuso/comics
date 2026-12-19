@@ -17,11 +17,10 @@ use crate::library::{cache_dir, natural_cmp};
 /// resizes reuse what is cached.
 const WIDTH_STEP: u32 = 256;
 const COVER_WIDTH: u32 = 320;
-const MAX_PAGES: usize = 24;
+/// A page is 13–24 MB at screen size: room for a spread, the pages read
+/// ahead and the previous spread, plus copies at the size before a rotation.
+const MAX_PAGES: usize = 12;
 const MAX_DOCS: usize = 3;
-/// Page jobs beyond this many are dropped, oldest first: after fast page
-/// flipping only the pages near the current one matter.
-const MAX_PAGE_JOBS: usize = 8;
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct PageKey {
@@ -30,7 +29,6 @@ struct PageKey {
     width: u32,
 }
 
-#[derive(Clone, PartialEq, Eq, Hash)]
 enum Job {
     Count(PathBuf),
     Page(PageKey),
@@ -39,8 +37,14 @@ enum Job {
 
 #[derive(Default)]
 struct Store {
-    queue: Vec<Job>,
-    queued: HashSet<Job>,
+    counts_wanted: Vec<PathBuf>,
+    /// The pages on screen, left to right; replaced on every paint.
+    visible: VecDeque<PageKey>,
+    /// Pages read ahead, nearest first; replaced on every paint.
+    ahead: VecDeque<PageKey>,
+    covers_wanted: Vec<PathBuf>,
+    /// The page the worker is rendering, so it isn't queued again.
+    busy: Option<PageKey>,
     pages: HashMap<PageKey, Bitmap>,
     lru: VecDeque<PageKey>,
     covers: HashMap<PathBuf, Option<Bitmap>>,
@@ -49,47 +53,61 @@ struct Store {
 }
 
 impl Store {
-    fn push(&mut self, job: Job) {
-        if self.queued.insert(job.clone()) {
-            self.queue.push(job);
-            let pages = self
-                .queue
-                .iter()
-                .filter(|j| matches!(j, Job::Page(_)))
-                .count();
-            if pages > MAX_PAGE_JOBS
-                && let Some(i) = self.queue.iter().position(|j| matches!(j, Job::Page(_)))
-            {
-                let old = self.queue.remove(i);
-                self.queued.remove(&old);
-            }
-        }
-    }
-
-    /// Newest page first, then page counts, then covers.
+    /// Page counts, then the pages on screen, then those read ahead, then
+    /// covers. Visible and ahead pages are taken in the order asked.
     fn pop(&mut self) -> Option<Job> {
-        let rank = |j: &Job| match j {
-            Job::Page(_) => 0,
-            Job::Count(_) => 1,
-            Job::Cover(_) => 2,
-        };
-        let best = (0..self.queue.len())
-            .rev()
-            .min_by_key(|&i| rank(&self.queue[i]))?;
-        let job = self.queue.remove(best);
-        self.queued.remove(&job);
-        Some(job)
+        if let Some(p) = self.counts_wanted.pop() {
+            return Some(Job::Count(p));
+        }
+        if let Some(k) = self.visible.pop_front().or_else(|| self.ahead.pop_front()) {
+            self.busy = Some(k.clone());
+            return Some(Job::Page(k));
+        }
+        self.covers_wanted.pop().map(Job::Cover)
     }
 
     fn insert_page(&mut self, key: PageKey, bmp: Bitmap) {
-        self.lru.retain(|k| k != &key);
+        self.pages.insert(key.clone(), bmp);
+        self.touch(&key);
+    }
+
+    /// Marks `key` recently used; the least recently used go past the limit.
+    fn touch(&mut self, key: &PageKey) {
+        self.lru.retain(|k| k != key);
         self.lru.push_back(key.clone());
-        self.pages.insert(key, bmp);
         while self.lru.len() > MAX_PAGES {
             if let Some(old) = self.lru.pop_front() {
                 self.pages.remove(&old);
             }
         }
+    }
+
+    /// The key to render `idx` sharp in a `w`×`h` px box, and the same page
+    /// at any size already cached.
+    fn key(&self, path: &Path, idx: u32, w: f32, h: f32) -> (PageKey, Option<Bitmap>) {
+        let fallback = self
+            .pages
+            .iter()
+            .filter(|(k, _)| k.path == path && k.idx == idx)
+            .max_by_key(|(k, _)| k.width)
+            .map(|(_, b)| b.clone());
+        // Comic pages are about 2:3 until the real shape is known.
+        let aspect = fallback
+            .as_ref()
+            .map_or(0.66, |b| b.width() as f32 / b.height().max(1) as f32);
+        let px = w.min(h * aspect).clamp(1.0, 8192.0) as u32;
+        let key = PageKey {
+            path: path.into(),
+            idx,
+            width: px.div_ceil(WIDTH_STEP) * WIDTH_STEP,
+        };
+        (key, fallback)
+    }
+
+    fn needs(&self, key: &PageKey) -> bool {
+        !self.pages.contains_key(key)
+            && !self.failed.contains(key)
+            && self.busy.as_ref() != Some(key)
     }
 }
 
@@ -121,63 +139,70 @@ impl Renderer {
     }
 
     fn with<R>(&self, f: impl FnOnce(&mut Store) -> R) -> R {
-        f(&mut self.shared.store.lock().unwrap())
-    }
-
-    fn request(&self, s: &mut Store, job: Job) {
-        s.push(job);
+        let r = f(&mut self.shared.store.lock().unwrap());
         self.shared.wake.notify_one();
+        r
     }
 
     /// Number of pages, once known.
     pub fn count(&self, path: &Path) -> Option<Result<u32, String>> {
         self.with(|s| {
             let c = s.counts.get(path).cloned();
-            if c.is_none() {
-                self.request(s, Job::Count(path.into()));
+            if c.is_none() && !s.counts_wanted.iter().any(|p| p == path) {
+                s.counts_wanted.push(path.into());
             }
             c
         })
     }
 
-    /// The page rendered sharp enough to fill a `w`×`h` px box. Until that
-    /// exists, the same page at another size, so a rotation or zoom shows
-    /// something at once.
-    pub fn page(&self, path: &Path, idx: u32, w: f32, h: f32) -> Option<Bitmap> {
+    /// The `visible` pages, each sharp enough to fill a `w`×`h` px box, or
+    /// until then the same page at another size, so a rotation shows
+    /// something at once. Renders what's missing of `visible` first, then
+    /// of `ahead`, in their order. Replaces the pages asked for before, so
+    /// pages flipped past are never rendered.
+    pub fn pages(
+        &self,
+        path: &Path,
+        visible: &[u32],
+        ahead: &[u32],
+        w: f32,
+        h: f32,
+    ) -> Vec<Option<Bitmap>> {
         self.with(|s| {
-            let fallback = s
-                .pages
-                .iter()
-                .filter(|(k, _)| k.path == path && k.idx == idx)
-                .max_by_key(|(k, _)| k.width)
-                .map(|(_, b)| b.clone());
-            // Comic pages are about 2:3 until the real shape is known.
-            let aspect = fallback
-                .as_ref()
-                .map_or(0.66, |b| b.width() as f32 / b.height().max(1) as f32);
-            let px = w.min(h * aspect).clamp(1.0, 8192.0) as u32;
-            let key = PageKey {
-                path: path.into(),
-                idx,
-                width: px.div_ceil(WIDTH_STEP) * WIDTH_STEP,
-            };
-            if let Some(b) = s.pages.get(&key) {
-                return Some(b.clone());
+            let mut shown = Vec::new();
+            s.visible.clear();
+            for &i in visible {
+                let (key, fallback) = s.key(path, i, w, h);
+                match s.pages.get(&key).cloned() {
+                    Some(b) => {
+                        s.touch(&key);
+                        shown.push(Some(b));
+                    }
+                    None => {
+                        if s.needs(&key) {
+                            s.visible.push_back(key);
+                        }
+                        shown.push(fallback);
+                    }
+                }
             }
-            if !s.failed.contains(&key) {
-                self.request(s, Job::Page(key));
+            s.ahead.clear();
+            for &i in ahead {
+                let (key, _) = s.key(path, i, w, h);
+                if s.pages.contains_key(&key) {
+                    s.touch(&key);
+                } else if s.needs(&key) {
+                    s.ahead.push_back(key);
+                }
             }
-            fallback
-        })
-    }
-
-    /// Whether `idx` has been rendered and is wider than tall.
-    pub fn is_wide(&self, path: &Path, idx: u32) -> bool {
-        self.with(|s| {
-            s.pages
-                .iter()
-                .find(|(k, _)| k.path == path && k.idx == idx)
-                .is_some_and(|(_, b)| b.width() > b.height())
+            // Visible pages last, so they're the most recently used.
+            for &i in visible {
+                let (key, _) = s.key(path, i, w, h);
+                if s.pages.contains_key(&key) {
+                    s.touch(&key);
+                }
+            }
+            shown
         })
     }
 
@@ -185,12 +210,18 @@ impl Renderer {
     pub fn cover(&self, path: &Path) -> Option<Option<Bitmap>> {
         self.with(|s| {
             let c = s.covers.get(path).cloned();
-            if c.is_none() {
-                self.request(s, Job::Cover(path.into()));
+            if c.is_none() && !s.covers_wanted.iter().any(|p| p == path) {
+                s.covers_wanted.push(path.into());
             }
             c
         })
     }
+}
+
+/// `COMICS_TRACE=1` prints each page render and its time.
+fn trace() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("COMICS_TRACE").is_some())
 }
 
 fn worker(shared: Arc<Shared>, notifier: Notifier) {
@@ -211,8 +242,18 @@ fn worker(shared: Arc<Shared>, notifier: Notifier) {
                 shared.store.lock().unwrap().counts.insert(path, n);
             }
             Job::Page(key) => {
+                let t = std::time::Instant::now();
                 let bmp = open(&mut docs, &key.path).and_then(|d| d.render(key.idx, key.width));
+                if trace() {
+                    eprintln!(
+                        "render page {} at {} px: {} ms",
+                        key.idx + 1,
+                        key.width,
+                        t.elapsed().as_millis()
+                    );
+                }
                 let mut s = shared.store.lock().unwrap();
+                s.busy = None;
                 match bmp {
                     Ok(b) => s.insert_page(key, b),
                     Err(e) => {

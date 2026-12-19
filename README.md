@@ -22,9 +22,9 @@ it to landscape for two pages side by side.
   screen.
 - Remembers the last page of every book, with a progress bar under each
   cover.
-- Pages render on a background thread, and the next and previous pages are
-  prepared ahead. Covers are cached on disk, so the grid shows at once on
-  the next start.
+- Pages render on a background thread: the pages on screen first, then the
+  next three pages and the previous spread, so turns are usually instant.
+  Covers are cached on disk, so the grid shows at once on the next start.
 
 ## Controls
 
@@ -65,6 +65,7 @@ cargo run --release -- ~/Comics ~/Manga  # these folders, for this run only
 | | |
 |---|---|
 | `COMICS_SCALE` | Physical pixels per logical pixel, for sharp pages (default `2`). |
+| `COMICS_TRACE=1` | Print each page render and how long it took. |
 | `~/.config/comics/folders.txt` | The folders from Settings, one per line. Before it exists, `~/Dokumente/comics`. |
 | `~/.config/comics/progress.txt` | The last page read in each book. |
 | `~/.cache/comics/` | Cover thumbnails, and CBR files unpacked with `bsdtar` (MuPDF reads no RAR). |

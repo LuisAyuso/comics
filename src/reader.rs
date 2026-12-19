@@ -23,6 +23,8 @@ use crate::library::Book;
 use crate::progress::Progress;
 use crate::render::Renderer;
 
+/// Pages rendered ahead of the ones on screen.
+const READ_AHEAD: u32 = 3;
 const LONG_PRESS: Duration = Duration::from_millis(500);
 const SLOP: f32 = 10.0;
 
@@ -449,15 +451,12 @@ impl Widget for PageView {
             Fit::Height => (f32::MAX, view.h * k),
             Fit::Width => (view.w / n as f32 * k, f32::MAX),
         };
-        let pages: Vec<Option<Bitmap>> = (s..s + n)
-            .map(|i| c.r.page(&c.path, i, want_w, want_h))
-            .collect();
-        // Neighbours, so the next turn is instant.
-        for p in [c.next(s), c.prev(s)] {
-            if p != s {
-                c.r.page(&c.path, p, want_w, want_h);
-            }
-        }
+        // On screen first, then the next three pages, then the previous
+        // spread, so turning either way usually finds its pages ready.
+        let visible: Vec<u32> = (s..s + n).collect();
+        let mut ahead: Vec<u32> = (s + n..(s + n + READ_AHEAD).min(c.count)).collect();
+        ahead.extend(c.prev(s)..s);
+        let pages: Vec<Option<Bitmap>> = c.r.pages(&c.path, &visible, &ahead, want_w, want_h);
 
         let aspects: Vec<f32> = pages
             .iter()
