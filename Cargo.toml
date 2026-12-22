@@ -8,5 +8,5 @@ repository = "https://github.com/LuisAyuso/comics"
 publish = false
 
 [dependencies]
-dfui = "0.4.2"
+dfui = "0.5"
 mupdf = { version = "0.8", default-features = false, features = ["cbz", "epub", "html", "img", "base14-fonts"] }
