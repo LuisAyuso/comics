@@ -6,6 +6,7 @@ pub mod render;
 mod settings;
 pub mod shelf;
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use dfui::widgets::{Styled, stateful};
@@ -32,6 +33,8 @@ pub struct Comics {
     progress: Progress,
     icons: Rc<Icons>,
     nav: library::Nav,
+    /// Whether the window is fullscreen; the library's button flips it.
+    full: Rc<Cell<bool>>,
     /// Reader page and settings, kept across rebuilds and books.
     pub ui: SharedUi,
 }
@@ -58,6 +61,7 @@ impl Comics {
             progress,
             icons: Rc::new(Icons::load()),
             nav: library::Nav::default(),
+            full: Rc::new(Cell::new(true)),
             ui: SharedUi::default(),
         }
     }
@@ -79,6 +83,7 @@ impl App for Comics {
             self.progress.clone(),
         );
         let (icons, ui, nav) = (self.icons.clone(), self.ui.clone(), self.nav.clone());
+        let full = self.full.clone();
         stateful(move |screen: &Screen, h| -> Element {
             let to_library: Rc<dyn Fn(&mut EventCx)> =
                 Rc::new(move |cx| cx.update(h, |s: &mut Screen| *s = Screen::Library));
@@ -91,6 +96,7 @@ impl App for Comics {
                         progress.clone(),
                         icons.clone(),
                         nav.clone(),
+                        full.clone(),
                         move |cx, i| {
                             let mut u = ui.borrow_mut();
                             u.page = progress2.page(&shelf2.books()[i].path);
@@ -132,14 +138,34 @@ impl App for Comics {
             divider: Color::hex(0x2e2e34),
             inverse: Color::hex(0xe8e8ec),
             on_inverse: Color::hex(0x121214),
+            ..Theme::dark()
         }
     }
 
     fn fullscreen(&self) -> bool {
-        true
+        self.full.get()
     }
 
     fn title(&self) -> String {
         "Comics".into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dfui::{Bench, Event};
+
+    #[test]
+    fn the_corners_button_toggles_fullscreen() {
+        let app = Comics::with_progress(Shelf::temporary(vec![]), Progress::default());
+        let mut b = Bench::new(app, (1200.0, 800.0));
+        for want in [false, true] {
+            // Left of refresh, settings and power.
+            let (x, y) = (1200.0 - 178.0, 30.0);
+            b.event(Event::PointerDown { x, y });
+            b.event(Event::PointerUp { x, y });
+            b.update(|a| assert_eq!(a.fullscreen(), want));
+        }
     }
 }

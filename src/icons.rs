@@ -35,6 +35,8 @@ pub struct Icons {
     pub folder: Shape,
     pub expanded: Shape,
     pub crop: Shape,
+    pub maximize: Shape,
+    pub minimize: Shape,
 }
 
 impl Icons {
@@ -59,6 +61,8 @@ impl Icons {
             folder: load!("folder"),
             expanded: load!("chevron-down"),
             crop: load!("crop"),
+            maximize: load!("maximize"),
+            minimize: load!("minimize"),
         }
     }
 }

@@ -72,7 +72,9 @@ Tap the **✕** beside a progress bar, or the **✓** of a book you've finished,
 to mark the book unread again. The gear button opens **Settings**, where you
 add folders (type a path such as `~/Comics` and press Enter or **Add**) or
 remove them with the bin icon. With several folders, each is a collection at
-the top. The power button, or Escape at the top, quits.
+the top. The corners button leaves fullscreen for a
+window and back; the app always starts fullscreen. The power button, or
+Escape at the top, quits.
 
 ## Build and run
 

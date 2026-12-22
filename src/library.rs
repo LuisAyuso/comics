@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -256,16 +256,19 @@ impl Nav {
 /// The header with the open folder's path, the folder tree beside the grid
 /// in landscape or in a drawer in portrait, and the grid of the folder's
 /// subfolders and books. Rows wrap, so the column count follows the width.
+#[allow(clippy::too_many_arguments)]
 pub fn view(
     shelf: Shelf,
     r: Renderer,
     progress: Progress,
     icons: Rc<Icons>,
     nav: Nav,
+    full: Rc<Cell<bool>>,
     open: impl Fn(&mut EventCx, usize) + Clone + 'static,
     settings: impl Fn(&mut EventCx) + Clone + 'static,
 ) -> Element {
     overlays(move |ov| {
+        let full = full.clone();
         let (shelf, r, progress, icons, nav, open, settings) = (
             shelf.clone(),
             r.clone(),
@@ -283,6 +286,7 @@ pub fn view(
                 &progress,
                 &icons,
                 &nav,
+                &full,
                 ov,
                 open.clone(),
                 settings.clone(),
@@ -301,6 +305,7 @@ fn screen(
     progress: &Progress,
     icons: &Rc<Icons>,
     nav: &Nav,
+    full: &Rc<Cell<bool>>,
     ov: Handle<Overlays>,
     open: impl Fn(&mut EventCx, usize) + Clone + 'static,
     settings: impl Fn(&mut EventCx) + Clone + 'static,
@@ -331,7 +336,18 @@ fn screen(
     head.push(crumbs(shelf, nav, &trail));
     let (shelf2, nav2, r2) = (shelf.clone(), nav.clone(), r.clone());
     let settings2 = settings.clone();
+    let (full2, nav3) = (full.clone(), nav.clone());
     head.extend([
+        icon_button(match full.get() {
+            true => &icons.minimize,
+            false => &icons.maximize,
+        })
+        .color(Role::Ink)
+        .on_click(move |_| {
+            full2.set(!full2.get());
+            nav3.1.notify();
+        })
+        .into(),
         icon_button(&icons.refresh)
             .color(Role::Ink)
             .on_click(move |_| {
