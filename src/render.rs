@@ -218,8 +218,9 @@ impl Renderer {
     }
 }
 
-/// `COMICS_TRACE=1` prints each page render and its time.
-fn trace() -> bool {
+/// `COMICS_TRACE=1` prints each page render and its time, and the touches
+/// the page gets.
+pub(crate) fn trace() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("COMICS_TRACE").is_some())
 }

@@ -97,12 +97,12 @@ fn shots() {
 
         b.update(|a| {
             let mut u = a.ui.borrow_mut();
-            u.fit = comics::reader::Fit::Width;
+            u.fit = [comics::reader::Fit::Width; 2];
             u.menu = false;
         });
         pump(&mut b, 20);
         save(&b.shot(1.0), &format!("reader_{name}_fitwidth.png"));
-        b.update(|a| a.ui.borrow_mut().fit = comics::reader::Fit::Height);
+        b.update(|a| a.ui.borrow_mut().fit = [comics::reader::Fit::Height; 2]);
 
         b.event(Event::Key(Key::Right));
         pump(&mut b, 20);
@@ -131,7 +131,11 @@ fn menu_taps_stay_in_menu() {
         let mut out = None;
         b.update(|a| {
             let u = a.ui.borrow();
-            out = Some((u.page, u.fit == comics::reader::Fit::Width, u.menu));
+            out = Some((
+                u.page,
+                u.current_fit() == comics::reader::Fit::Width,
+                u.menu,
+            ));
         });
         out.unwrap()
     };
@@ -160,6 +164,31 @@ fn menu_taps_stay_in_menu() {
     tap(&mut b, 400.0, 500.0); // the page, above the menu
     pump(&mut b, 2);
     assert_eq!(state(&mut b), (2, true, true), "page tap still turns");
+
+    // A right click, or two fingers that tap without spreading, toggle it.
+    b.event(Event::ContextMenu { x: 400.0, y: 500.0 });
+    pump(&mut b, 2);
+    assert_eq!(state(&mut b), (2, true, false), "right click closes");
+    let two_finger_tap = |b: &mut Bench<comics::Comics>| {
+        b.event(Event::PointerDown { x: 400.0, y: 500.0 });
+        for scale in [1.01, 0.98, 1.02] {
+            b.event(Event::Pinch {
+                x: 400.0,
+                y: 500.0,
+                scale,
+            });
+        }
+        b.advance(Duration::from_millis(100));
+        b.event(Event::PointerUp { x: 400.0, y: 500.0 });
+        pump(b, 2);
+    };
+    two_finger_tap(&mut b);
+    assert_eq!(state(&mut b), (2, true, true), "two fingers open");
+    two_finger_tap(&mut b);
+    assert_eq!(state(&mut b), (2, true, false), "two fingers close");
+    b.event(Event::ContextMenu { x: 400.0, y: 500.0 });
+    pump(&mut b, 2);
+    assert_eq!(state(&mut b), (2, true, true), "right click opens");
 
     let _ = std::fs::remove_dir_all(config);
 }
@@ -359,8 +388,10 @@ trailer << /Root 1 0 R >>
 %%EOF
 ";
 
-/// The crop bar zooms the pages to cut their margins: dragging its slider
-/// sets the zoom for the screen's shape only, and it is kept on disk.
+/// Cropping zooms the pages to cut their margins: with the crop bar open a
+/// pinch sets the zoom and a drag moves the page, for the screen's shape
+/// only, and both are kept on disk.
+/// Without it a pinch zooms in until the next tap.
 #[test]
 #[ignore]
 fn crop_zooms_and_is_remembered() {
@@ -385,23 +416,30 @@ fn crop_zooms_and_is_remembered() {
     pump(&mut b, 2);
     save(&b.shot(1.0), "crop_bar.png");
 
-    // Drag the slider's thumb from its left end most of the way along.
-    let (x0, y) = slider_at();
-    b.event(Event::PointerDown { x: x0, y });
+    // Spread two fingers on the page: a press, then pinches about its middle.
+    pinch(&mut b, 1.25);
+    pump(&mut b, 20);
+    // Then drag the page up and left inside its place.
+    b.event(Event::PointerDown { x: 600.0, y: 400.0 });
     for i in 1..=10 {
         b.event(Event::PointerMove {
-            x: x0 + i as f32 * 12.0,
-            y,
+            x: 600.0 - i as f32 * 4.0,
+            y: 400.0 - i as f32 * 4.0,
         });
         b.advance(Duration::from_millis(16));
     }
-    b.event(Event::PointerUp { x: x0 + 120.0, y });
+    b.event(Event::PointerUp { x: 560.0, y: 360.0 });
     pump(&mut b, 20);
-    save(&b.shot(1.0), "crop_dragged.png");
-    let mut zoom = [0.0; 2];
-    b.update(|a| zoom = a.ui.borrow().zoom);
+    save(&b.shot(1.0), "crop_moved.png");
+    let (mut zoom, mut shift) = ([0.0; 2], [(0.0, 0.0); 2]);
+    b.update(|a| {
+        zoom = a.ui.borrow().zoom;
+        shift = a.ui.borrow().shift;
+    });
     assert!(zoom[1] > 1.1, "landscape zoomed: {zoom:?}");
     assert_eq!(zoom[0], 1.0, "portrait untouched");
+    assert!(shift[1].0 < 0.0 && shift[1].1 < 0.0, "moved: {shift:?}");
+    assert_eq!(shift[0], (0.0, 0.0), "portrait not moved");
 
     b.update(|a| {
         let mut u = a.ui.borrow_mut();
@@ -410,6 +448,46 @@ fn crop_zooms_and_is_remembered() {
     });
     pump(&mut b, 20);
     save(&b.shot(1.0), "crop_after.png");
+
+    // Out of the crop bar a pinch looks closer for a moment.
+    b.event(Event::PointerDown { x: 600.0, y: 400.0 });
+    for _ in 0..10 {
+        b.event(Event::Pinch {
+            x: 600.0,
+            y: 400.0,
+            scale: 1.1,
+        });
+        b.advance(Duration::from_millis(16));
+    }
+    pump(&mut b, 20);
+    save(&b.shot(1.0), "peek.png");
+    b.event(Event::PointerUp { x: 600.0, y: 400.0 });
+    // Still zoomed in after the fingers lift and drag it around.
+    b.event(Event::PointerDown { x: 600.0, y: 400.0 });
+    for i in 1..=10 {
+        b.event(Event::PointerMove {
+            x: 600.0 + i as f32 * 20.0,
+            y: 400.0 + i as f32 * 10.0,
+        });
+        b.advance(Duration::from_millis(16));
+    }
+    b.event(Event::PointerUp { x: 800.0, y: 500.0 });
+    pump(&mut b, 2);
+    save(&b.shot(1.0), "peek_dragged.png");
+    // A tap zooms back out and stays on the page.
+    let mut page = 0;
+    b.update(|a| page = a.ui.borrow().page);
+    tap(&mut b, 600.0, 400.0);
+    pump(&mut b, 2);
+    save(&b.shot(1.0), "peek_tapped.png");
+    let (mut after, mut now) = ([0.0; 2], 0);
+    b.update(|a| {
+        after = a.ui.borrow().zoom;
+        now = a.ui.borrow().page;
+    });
+    assert_eq!(after, zoom, "a peek leaves the crop alone");
+    assert_eq!(now, page, "the tap that zooms out turns no page");
+
     // A spread: both pages lose their margins, at the spine too.
     b.update(|a| a.ui.borrow_mut().page = 9);
     pump(&mut b, 20);
@@ -421,15 +499,20 @@ fn crop_zooms_and_is_remembered() {
     // A new start reads it back.
     let mut again = comics::reader::Ui::default();
     again.load_zoom(file.clone());
-    assert_eq!(again.zoom, zoom);
+    assert_eq!((again.zoom, again.shift), (zoom, shift));
     let _ = std::fs::remove_file(&file);
     let _ = std::fs::remove_file(file.with_extension("progress"));
 }
 
-/// Where the crop slider's left end is on a 1200×800 screen;
-/// `COMICS_SHOTS_SLIDER` moves it.
-fn slider_at() -> (f32, f32) {
-    let s = std::env::var("COMICS_SHOTS_SLIDER").unwrap_or("437,686".into());
-    let (x, y) = s.split_once(',').unwrap();
-    (x.parse().unwrap(), y.parse().unwrap())
+/// Two fingers spread on the middle of a 1200×800 screen until the pages
+/// are `by` times as large, then lifted.
+fn pinch(b: &mut Bench<comics::Comics>, by: f32) {
+    let (x, y) = (600.0, 400.0);
+    b.event(Event::PointerDown { x, y });
+    let step = by.powf(0.1);
+    for _ in 0..10 {
+        b.event(Event::Pinch { x, y, scale: step });
+        b.advance(Duration::from_millis(16));
+    }
+    b.event(Event::PointerUp { x, y });
 }

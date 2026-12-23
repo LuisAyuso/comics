@@ -29,8 +29,8 @@ it to landscape for two pages side by side.
 - **Portrait and landscape.** When the desktop rotates the screen, the
   window just gets a new size. Landscape shows two pages side by side
   (optional).
-- Fit to height or to width. Drag to move around a page bigger than the
-  screen.
+- Fit to height or to width, remembered for portrait and for landscape
+  apart. Drag to move around a page bigger than the screen.
 - Remembers the last page of every book. A book you've started shows a
   progress bar under its cover, and one read to the end shows a green tick.
 - Pages render on a background thread: the pages on screen first, then the
@@ -45,21 +45,32 @@ In a book:
 |---|---|
 | Tap | Next page or spread |
 | Drag | Move around the page when it's larger than the screen |
+| Pinch | Zoom in until the next tap; with Crop open, set the crop |
+| Drag with Crop open | Move the cropped page |
 | Long press | Open the toolbar at the bottom |
+| Two-finger tap, right click | Open or close the toolbar |
 | → ↓ PageDown Space / ← ↑ PageUp | Next / previous page |
 | Home / End | First / last page |
 | Escape | Back to the library |
 
-The toolbar stays open until you tap its **×**. It has Prev and Next, fit
+The toolbar stays open until you tap its **×**, tap with two fingers or
+right-click. It has Prev and Next, fit
 width or height, Crop and Library. In landscape it adds one or two
 pages, and in two-page mode a switch for which pages pair up (the cover
 alone, or paired with the next page). Entries that can't be used in the
 current orientation are hidden.
 
-**Crop** opens a second bar with a slider that zooms the pages in, up to
-150%, to cut away the white margins around them. Portrait and landscape
-each keep their own setting, remembered across starts. In a two-page spread
-each page is zoomed inside its own half, so the margins at the spine go too.
+Pinch the page to look closer at a detail, up to 4×, and drag to look
+around; it stays zoomed until you tap, which zooms back out without
+turning the page.
+
+**Crop** opens a second bar, and while it is open pinching sets how far
+the pages are zoomed in, up to 150%, to cut away the white margins around
+them, and dragging moves the page to choose which part is kept (as far as
+the zoom leaves room for); its **Reset** shows the whole page again. Tap **Crop** again to go
+back to pinching for a closer look. Portrait and landscape each keep their
+own setting, remembered across starts. In a two-page spread each page is
+zoomed inside its own half, so the margins at the spine go too.
 
 In the library, tap a folder to open it and a cover to read it. The path at
 the top (`Comics › Mike Mignola › Abe Sapien`) takes you back up, and so does
@@ -104,7 +115,7 @@ and reading progress.
 | `COMICS_TRACE=1` | Print each page render and how long it took. |
 | `~/.config/comics/folders.txt` | The folders from Settings, one per line. Before it exists, `~/Dokumente/comics`. |
 | `~/.config/comics/progress.txt` | The last page read in each book. |
-| `~/.config/comics/zoom.txt` | The crop zoom for portrait and for landscape. |
+| `~/.config/comics/zoom.txt` | Fit width or height, and the crop zoom and offset, for portrait and for landscape. |
 | `~/.cache/comics/` | Cover thumbnails, and CBR files unpacked with `unrar`, or `bsdtar` without it (MuPDF reads no RAR). |
 
 ## Tests
@@ -133,7 +144,7 @@ to catch panics no scripted test thought of.
 | `src/library.rs` | The folder tree, natural sort, and the library screen: path, sidebar or drawer, folder and book tiles. |
 | `src/shelf.rs` | The chosen folders, saved to disk, and the tree of books read from them. |
 | `src/settings.rs` | The settings screen. |
-| `src/reader.rs` | The page view (drag, tap, long press) and the toolbar. |
+| `src/reader.rs` | The page view (drag, pinch, tap, long press) and the toolbar. |
 | `src/progress.rs` | Last page per book. |
 | `src/icons.rs` | [Lucide](https://lucide.dev) icons, converted with dfui's `svg2path`. |
 | `dist/` | The app icon, the desktop entry and the installer. |
