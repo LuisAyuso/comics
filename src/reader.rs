@@ -1,5 +1,5 @@
-//! The reader: drag moves the page, a tap turns to the next one, a long
-//! press opens a floating menu with everything else.
+//! The reader: drag moves the page, a tap turns to the next one, a swipe
+//! turns either way, a long press opens a floating menu with everything else.
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -33,6 +33,8 @@ const SLOP: f32 = 10.0;
 /// How far two fingers spread or close before they pinch: less is a
 /// two-finger tap, whose fingers never hold quite still.
 const PINCH_SLOP: f32 = 0.08;
+/// How far sideways a finger ends from where it came down to turn the page.
+const SWIPE: f32 = 60.0;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Fit {
@@ -559,6 +561,32 @@ struct Press {
     /// they pass [`PINCH_SLOP`] and pinch.
     spread: f32,
     pinching: bool,
+    /// The pages' left and right edges were on screen as the finger came
+    /// down, so a swipe that way has nothing left to uncover.
+    edges: (bool, bool),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Turn {
+    Next,
+    Prev,
+}
+
+impl Press {
+    /// The turn a finger lifted now asks for: left for the next page, right
+    /// for the previous one. A mostly vertical drag, one that pinched, or
+    /// one that had more of the page to uncover is no swipe.
+    fn swipe(&self) -> Option<Turn> {
+        let (dx, dy) = (self.last.0 - self.at.0, self.last.1 - self.at.1);
+        if self.two || self.fired || dx.abs() < SWIPE || dx.abs() < dy.abs() * 1.5 {
+            return None;
+        }
+        match self.edges {
+            (_, true) if dx < 0.0 => Some(Turn::Next),
+            (true, _) if dx > 0.0 => Some(Turn::Prev),
+            _ => None,
+        }
+    }
 }
 
 impl ViewState {
@@ -598,6 +626,12 @@ impl ViewState {
                 self.pan.1
             },
         )
+    }
+
+    /// Whether the pages' left and right edges are on screen.
+    fn edges(&self, view: Rect) -> (bool, bool) {
+        let x = self.origin(view).0;
+        (x >= -0.5, x + self.shown().0 <= view.w + 0.5)
     }
 
     /// Zooms in or out by `scale` about `at`, relative to the view, keeping
@@ -760,6 +794,8 @@ impl Widget for PageView {
         enum Act {
             None,
             Tap,
+            /// Swiped sideways, not zoomed in by a pinch.
+            Swipe(Turn),
             Menu,
             /// Pinched while cropping: the zoom it sets, and whether the
             /// gesture is over (ctrl+wheel has no fingers to lift).
@@ -784,6 +820,7 @@ impl Widget for PageView {
                     two: false,
                     spread: 1.0,
                     pinching: false,
+                    edges: st.edges(view),
                 });
                 // Paints when the press turns long, to open the menu.
                 ecx.request_frame_at(ecx.now + LONG_PRESS);
@@ -861,6 +898,8 @@ impl Widget for PageView {
                     }
                 }
                 Some(p) if cropping && p.moved => Act::Save,
+                // Zoomed in by a pinch, a drag only looks around.
+                Some(p) if p.moved && st.peek <= 1.0 => p.swipe().map_or(Act::None, Act::Swipe),
                 _ => Act::None,
             },
             Event::Cancel => match st.press.take() {
@@ -871,7 +910,8 @@ impl Widget for PageView {
         });
         match act {
             Act::None => {}
-            Act::Tap => c.go(c.next(c.page())),
+            Act::Tap | Act::Swipe(Turn::Next) => c.go(c.next(c.page())),
+            Act::Swipe(Turn::Prev) => c.go(c.prev(c.page())),
             Act::Menu => c.set(|u| u.menu = true),
             Act::Zoom(z, done) => c.set(|u| {
                 u.set_zoom(z);
@@ -969,6 +1009,43 @@ mod tests {
             (1.0, (0.0, 0.0))
         );
         let _ = std::fs::remove_file(&file);
+    }
+
+    #[test]
+    fn swipes_turn_unless_the_page_has_more_to_uncover() {
+        let view = Rect::new(0.0, 0.0, 1000.0, 800.0);
+        let drag = |st: &ViewState, dx: f32, dy: f32| Press {
+            at: (500.0, 400.0),
+            last: (500.0 + dx, 400.0 + dy),
+            t0: Instant::now(),
+            moved: true,
+            fired: false,
+            two: false,
+            spread: 1.0,
+            pinching: false,
+            edges: st.edges(view),
+        };
+        let mut st = ViewState {
+            size: (600.0, 800.0),
+            ..ViewState::default()
+        };
+        assert_eq!(drag(&st, -100.0, 20.0).swipe(), Some(Turn::Next));
+        assert_eq!(drag(&st, 100.0, -20.0).swipe(), Some(Turn::Prev));
+        assert_eq!(drag(&st, -30.0, 0.0).swipe(), None, "too short");
+        assert_eq!(drag(&st, -100.0, 90.0).swipe(), None, "too steep");
+        let pinched = Press {
+            two: true,
+            ..drag(&st, -100.0, 0.0)
+        };
+        assert_eq!(pinched.swipe(), None);
+
+        // Wider than the screen: at its left edge, then moved to its right.
+        st.size.0 = 1500.0;
+        assert_eq!(drag(&st, -100.0, 0.0).swipe(), None);
+        assert_eq!(drag(&st, 100.0, 0.0).swipe(), Some(Turn::Prev));
+        st.pan.0 = -500.0;
+        assert_eq!(drag(&st, -100.0, 0.0).swipe(), Some(Turn::Next));
+        assert_eq!(drag(&st, 100.0, 0.0).swipe(), None);
     }
 
     #[test]

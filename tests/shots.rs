@@ -193,6 +193,71 @@ fn menu_taps_stay_in_menu() {
     let _ = std::fs::remove_dir_all(config);
 }
 
+/// Swipes turn pages both ways, with a crop too, but not while zoomed in
+/// by a pinch or setting the crop.
+#[test]
+#[ignore]
+fn swipes_turn_pages() {
+    let app = comics::Comics::with_progress(
+        comics::shelf::Shelf::temporary(vec![flat_root()]),
+        comics::progress::Progress::load_from(
+            std::env::temp_dir().join(format!("comics-swipe-{}.txt", std::process::id())),
+        ),
+    );
+    // Its own zoom file: `pinch` with the crop bar open would save it.
+    let zoom = std::env::temp_dir().join(format!("comics-swipe-zoom-{}.txt", std::process::id()));
+    app.ui.borrow_mut().load_zoom(zoom.clone());
+    let mut b = Bench::new(app, (1200.0, 800.0));
+    pump(&mut b, 10);
+    tap(&mut b, 180.0, 200.0);
+    pump(&mut b, 20);
+    b.update(|a| a.ui.borrow_mut().two = false);
+    pump(&mut b, 10);
+    let swipe = |b: &mut Bench<comics::Comics>, dx: f32| {
+        b.event(Event::PointerDown { x: 600.0, y: 400.0 });
+        for i in 1..=10 {
+            b.event(Event::PointerMove {
+                x: 600.0 + dx * i as f32 / 10.0,
+                y: 400.0,
+            });
+            b.advance(Duration::from_millis(16));
+        }
+        b.event(Event::PointerUp {
+            x: 600.0 + dx,
+            y: 400.0,
+        });
+        pump(b, 10);
+        let mut page = 0;
+        b.update(|a| page = a.ui.borrow().page);
+        page
+    };
+    assert_eq!(swipe(&mut b, -200.0), 1, "left is next");
+    assert_eq!(swipe(&mut b, -200.0), 2);
+    assert_eq!(swipe(&mut b, 200.0), 1, "right is previous");
+
+    b.update(|a| a.ui.borrow_mut().zoom[1] = 1.2);
+    pump(&mut b, 10);
+    assert_eq!(swipe(&mut b, -200.0), 2, "a crop doesn't stop it");
+
+    pinch(&mut b, 2.0);
+    assert_eq!(swipe(&mut b, -200.0), 2, "zoomed in, it looks around");
+    tap(&mut b, 600.0, 400.0); // zooms back out
+    pump(&mut b, 2);
+    assert_eq!(swipe(&mut b, -200.0), 3, "zoomed out, it turns again");
+
+    b.update(|a| {
+        let mut u = a.ui.borrow_mut();
+        u.menu = true;
+        u.crop = true;
+    });
+    pump(&mut b, 2);
+    assert_eq!(swipe(&mut b, -200.0), 3, "it moves the crop");
+    let _ = std::fs::remove_file(&zoom);
+    let _ = std::fs::remove_file(
+        zoom.with_file_name(format!("comics-swipe-{}.txt", std::process::id())),
+    );
+}
+
 /// Settings opens from the library and adds a typed folder.
 #[test]
 #[ignore]

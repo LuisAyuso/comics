@@ -44,6 +44,7 @@ In a book:
 | Action | Result |
 |---|---|
 | Tap | Next page or spread |
+| Swipe left / right | Next / previous page |
 | Drag | Move around the page when it's larger than the screen |
 | Pinch | Zoom in until the next tap; with Crop open, set the crop |
 | Drag with Crop open | Move the cropped page |
@@ -63,6 +64,10 @@ current orientation are hidden.
 Pinch the page to look closer at a detail, up to 4×, and drag to look
 around; it stays zoomed until you tap, which zooms back out without
 turning the page.
+
+Swiping turns pages whatever the crop, but not while you're zoomed in by a
+pinch or the Crop bar is open: there a drag moves the page. On a page wider
+than the screen, a drag first moves to its edge, and a swipe from there turns.
 
 **Crop** opens a second bar, and while it is open pinching sets how far
 the pages are zoomed in, up to 150%, to cut away the white margins around
@@ -144,7 +149,7 @@ to catch panics no scripted test thought of.
 | `src/library.rs` | The folder tree, natural sort, and the library screen: path, sidebar or drawer, folder and book tiles. |
 | `src/shelf.rs` | The chosen folders, saved to disk, and the tree of books read from them. |
 | `src/settings.rs` | The settings screen. |
-| `src/reader.rs` | The page view (drag, pinch, tap, long press) and the toolbar. |
+| `src/reader.rs` | The page view (drag, swipe, pinch, tap, long press) and the toolbar. |
 | `src/progress.rs` | Last page per book. |
 | `src/icons.rs` | [Lucide](https://lucide.dev) icons, converted with dfui's `svg2path`. |
 | `dist/` | The app icon, the desktop entry and the installer. |
