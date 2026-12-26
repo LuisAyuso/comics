@@ -1,0 +1,47 @@
+name: Flatpak
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/flatpak.yml
+      - Cargo.toml
+      - Cargo.lock
+      - src/**
+      - assets/**
+      - dist/**
+  pull_request:
+    paths:
+      - .github/workflows/flatpak.yml
+      - Cargo.toml
+      - Cargo.lock
+      - src/**
+      - assets/**
+      - dist/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push makes a build still running pointless.
+concurrency:
+  group: flatpak-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bundle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y flatpak flatpak-builder appstream appstream-compose desktop-file-utils
+      - run: desktop-file-validate dist/linux/comics.desktop
+      - run: appstreamcli validate --no-net dist/flatpak/io.github.LuisAyuso.comics.metainfo.xml
+      # Ubuntu keeps bubblewrap, flatpak's sandbox, from making namespaces.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: ./dist/flatpak/build.sh --bundle
+      - uses: actions/upload-artifact@v4
+        with:
+          name: comics-flatpak
+          path: target/flatpak/comics.flatpak
+          if-no-files-found: error
