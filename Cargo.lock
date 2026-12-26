@@ -2803,7 +2803,3 @@ dependencies = [
  "syn 3.0.10",
  "synstructure",
 ]
-
-[[patch.unused]]
-name = "dfui"
-version = "0.3.2"
