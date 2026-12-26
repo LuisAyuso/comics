@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.LuisAyuso.comics</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>AGPL-3.0-or-later</project_license>
+  <name>Comics</name>
+  <summary>Fullscreen comic reader for tablets</summary>
+  <developer id="io.github.luisayuso">
+    <name>Luis Ayuso</name>
+  </developer>
+  <description>
+    <p>
+      Reads PDF, EPUB, CBZ and CBR comics from the folders you choose. Hold
+      the tablet in portrait for one page at a time, or turn it to landscape
+      for two pages side by side.
+    </p>
+    <ul>
+      <li>Your folders are the collections, shown by their covers</li>
+      <li>Tap or swipe to turn pages, pinch to look closer</li>
+      <li>Crops the white margins around the pages</li>
+      <li>Remembers the last page of every book</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.LuisAyuso.comics.desktop</launchable>
+  <url type="homepage">https://github.com/LuisAyuso/comics</url>
+  <url type="bugtracker">https://github.com/LuisAyuso/comics/issues</url>
+  <content_rating type="oars-1.1"/>
+  <supports>
+    <control>touch</control>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <releases>
+    <release version="0.1.0" date="2026-12-26"/>
+  </releases>
+</component>

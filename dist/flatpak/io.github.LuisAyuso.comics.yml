@@ -1,0 +1,61 @@
+# Build with build.sh, which first writes the cargo-sources.json used below.
+id: io.github.LuisAyuso.comics
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+  # libclang, for the bindings mupdf-sys generates.
+  - org.freedesktop.Sdk.Extension.llvm23
+command: comics
+
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --device=dri
+  # Folders are typed as paths in Settings and may be on any drive.
+  - --filesystem=host:ro
+
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm23/bin
+  env:
+    LIBCLANG_PATH: /usr/lib/sdk/llvm23/lib
+
+modules:
+  # Unpacks CBR files; the runtime's bsdtar takes the ones it can't.
+  - name: unrar
+    buildsystem: simple
+    build-commands:
+      - make -f makefile unrar
+      - install -Dm755 unrar /app/bin/unrar
+      - install -Dm644 license.txt /app/share/licenses/io.github.LuisAyuso.comics/unrar.txt
+    sources:
+      - type: archive
+        url: https://www.rarlab.com/rar/unrarsrc-7.3.3.tar.gz
+        sha256: d4221a218c58be33154e0aba4249b6f5eb022e9f72fa7ba3d61906f63be8c970
+
+  - name: comics
+    buildsystem: simple
+    build-options:
+      env:
+        CARGO_HOME: /run/build/comics/cargo
+    build-commands:
+      - cargo build --release --locked --offline
+      - install -Dm755 target/release/comics /app/bin/comics
+      - install -Dm644 dist/icon.png /app/share/icons/hicolor/512x512/apps/$FLATPAK_ID.png
+      - install -Dm644 dist/flatpak/$FLATPAK_ID.metainfo.xml -t /app/share/metainfo
+      - install -Dm644 LICENSE -t /app/share/licenses/$FLATPAK_ID
+      - install -Dm644 assets/lucide/LICENSE /app/share/licenses/$FLATPAK_ID/lucide.txt
+      # The same entry as dist/linux installs, without its notes on install.sh.
+      - sed -e '/^#/d' -e 's|@BIN@|comics|' -e "s|^Icon=.*|Icon=$FLATPAK_ID|"
+        dist/linux/comics.desktop > $FLATPAK_ID.desktop
+      - install -Dm644 $FLATPAK_ID.desktop -t /app/share/applications
+    sources:
+      - type: dir
+        path: ../..
+        skip:
+          - .git
+          - .cargo
+          - target
+      - cargo-sources.json
